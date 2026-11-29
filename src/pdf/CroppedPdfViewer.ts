@@ -17,6 +17,26 @@ type PageView = {
 type CropLayout = {
   crop: () => ReaderPageEdgeCrop | undefined
   pages: () => readonly number[]
+  topInset?: () => number
+}
+
+export function isTopAlignedXyzDestination(dest: unknown): dest is unknown[] {
+  return (
+    Array.isArray(dest) &&
+    (dest[1] as { name?: string } | undefined)?.name === 'XYZ' &&
+    typeof dest[3] === 'number' &&
+    (dest[4] == null || dest[4] === 0)
+  )
+}
+
+function isTopAlignedExplicitDestination(
+  options: Parameters<PDFViewer['scrollPageIntoView']>[0]
+) {
+  return (
+    isTopAlignedXyzDestination(options.destArray) &&
+    options.center !== 'vertical' &&
+    options.center !== 'both'
+  )
 }
 
 /** PDF.js 5.4 visibility contract. Percentages use the displayed crop box;
@@ -157,11 +177,51 @@ export class CroppedPdfViewer extends PDFViewer {
     this.alignCroppedPage(this.currentPageNumber)
   }
 
+  scrollLinkDestination(
+    options: Parameters<PDFViewer['scrollPageIntoView']>[0]
+  ) {
+    // The link service resolves the target before this call. Keep the source
+    // flag inside this synchronous scroll only, so zoom cannot observe it.
+    this.linkDestinationActive = true
+    try {
+      this.scrollPageIntoView(options)
+    } finally {
+      this.linkDestinationActive = false
+    }
+  }
+
   override scrollPageIntoView(
     options: Parameters<PDFViewer['scrollPageIntoView']>[0]
   ) {
-    super.scrollPageIntoView(options)
-    // Explicit PDF destinations retain their original content coordinates.
-    if (!options.destArray) this.alignCroppedPage(options.pageNumber)
+    // Destination zoom re-enters scrollPageIntoView with the same XYZ target;
+    // only the outermost navigation may consume the top inset.
+    const outermost = this.destinationScrollDepth === 0
+    this.destinationScrollDepth++
+    try {
+      super.scrollPageIntoView(options)
+      if (!outermost) return
+      if (!options.destArray) {
+        // Page-number-only navigation aligns the cropped page itself.
+        this.alignCroppedPage(options.pageNumber)
+        return
+      }
+      const topInset = this.cropLayout?.topInset?.() ?? 0
+      if (
+        topInset > 0 &&
+        this.linkDestinationActive &&
+        isTopAlignedExplicitDestination(options)
+      ) {
+        const container = this.container
+        if (!container) return
+        const max = Math.max(0, container.scrollHeight - container.clientHeight)
+        const top = Math.max(0, container.scrollTop - topInset)
+        container.scrollTop = max > 0 ? Math.min(max, top) : top
+      }
+    } finally {
+      this.destinationScrollDepth--
+    }
   }
+
+  private destinationScrollDepth = 0
+  private linkDestinationActive = false
 }

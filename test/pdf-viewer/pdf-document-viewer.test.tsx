@@ -49,6 +49,7 @@ type FakePageView = {
 
 type FakeViewerInstance = {
   options: Record<string, unknown>
+  container: HTMLElement
   eventBus: {
     on: (name: string, listener: (payload: unknown) => void) => void
     off: (name: string, listener: (payload: unknown) => void) => void
@@ -107,8 +108,20 @@ vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
   }
 
   class FakePDFLinkService {
-    setViewer() {}
-    setDocument() {}
+    private viewer: FakeViewerInstance | null = null
+    pdfDocument: unknown = null
+    setViewer(viewer: FakeViewerInstance) {
+      this.viewer = viewer
+    }
+    setDocument(document: unknown) {
+      this.pdfDocument = document
+    }
+    async goToDestination() {
+      this.viewer?.scrollPageIntoView({
+        pageNumber: 1,
+        destArray: [null, { name: 'XYZ' }, 0, 100, null]
+      })
+    }
     constructor() {
       hoisted.linkServiceInstances.push(this)
     }
@@ -116,6 +129,7 @@ vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
 
   class FakePDFViewer implements FakeViewerInstance {
     readonly options: Record<string, unknown>
+    readonly container: HTMLElement
     readonly eventBus: FakeEventBus
     document: unknown = null
     currentScale = 1
@@ -133,6 +147,7 @@ vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
 
     constructor(options: Record<string, unknown>) {
       this.options = options
+      this.container = options.container as HTMLElement
       this.eventBus = options.eventBus as FakeEventBus
       hoisted.viewerInstances.push(this)
     }
@@ -669,6 +684,87 @@ describe('PdfDocumentViewer 接线', () => {
     expect(ref.current!.serializeSelection()!.text).toBe('Leftcolumn')
     expect(ranges[0].markerStyle?.backgroundColor).toBe('#c03080')
     expect(document.getSelection()!.rangeCount).toBe(0)
+  })
+
+  it('applies the inset only while PDFLinkService.goToDestination drives the viewer', async () => {
+    const ref = createRef<PdfDocumentViewerRef>()
+    const view = renderViewer(
+      {
+        readingInsets: { top: 65, bottom: 20, horizontal: 0 },
+        viewportTopInset: 65
+      },
+      ref
+    )
+    await act(async () => {})
+    const viewer = latestViewer()
+    const container = view.container.querySelector(
+      '.hamster-reader__pdf-viewer-container'
+    ) as HTMLElement
+    container.scrollTop = 200
+    act(() => {
+      viewer.scrollPageIntoView({
+        pageNumber: 1,
+        destArray: [null, { name: 'XYZ' }, 0, 100, null]
+      })
+    })
+    expect(container.scrollTop).toBe(200)
+    const linkService = hoisted.linkServiceInstances.at(-1) as {
+      goToDestination: (destination: unknown) => Promise<void>
+    }
+    await act(async () => {
+      await linkService.goToDestination([0, { name: 'XYZ' }, 0, 100, null])
+    })
+    expect(container.scrollTop).toBe(135)
+  })
+
+  it('does not compensate a zoom while a named link destination is resolving', async () => {
+    const ref = createRef<PdfDocumentViewerRef>()
+    const view = renderViewer(
+      {
+        readingInsets: { top: 65, bottom: 20, horizontal: 0 },
+        viewportTopInset: 65
+      },
+      ref
+    )
+    await act(async () => {})
+    const viewer = latestViewer()
+    const container = view.container.querySelector(
+      '.hamster-reader__pdf-viewer-container'
+    ) as HTMLElement
+    const linkService = hoisted.linkServiceInstances.at(-1) as {
+      goToDestination: (destination: string) => Promise<void>
+      pdfDocument: PDFDocumentProxy
+    }
+    let release!: () => void
+    let started!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const entered = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    vi.spyOn(linkService.pdfDocument, 'getDestination').mockImplementation(
+      async () => {
+        started()
+        await gate
+        return [0, { name: 'XYZ' }, 0, 100, null]
+      }
+    )
+    container.scrollTop = 200
+    const pending = linkService.goToDestination('ham400-gated')
+    await entered
+    act(() => {
+      viewer.scrollPageIntoView({
+        pageNumber: 1,
+        destArray: [0, { name: 'XYZ' }, 0, 100, null]
+      })
+    })
+    expect(container.scrollTop).toBe(200)
+    release()
+    await act(async () => {
+      await pending
+    })
+    expect(container.scrollTop).toBe(135)
   })
 
   it('uses the official XYZ destination with safe insets while retaining the precise restored character', async () => {
