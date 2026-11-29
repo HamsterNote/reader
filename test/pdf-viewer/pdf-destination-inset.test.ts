@@ -6,12 +6,13 @@ type Destination = Parameters<PDFViewer['scrollPageIntoView']>[0]
 type TestDestination = Destination & {
   landing?: number
   reenter?: boolean
+  afterInner?: number
 }
 
 function fixture(
   topInset: number | (() => number),
   landing: number,
-  { scrollHeight = 1000, clientHeight = 400 } = {}
+  { scrollHeight = 1000, clientHeight = 400, linkNavigation = true } = {}
 ) {
   const container = document.createElement('div')
   let scrollTop = 0
@@ -35,7 +36,8 @@ function fixture(
     {
       crop: () => undefined,
       pages: () => [1, 2],
-      topInset: typeof topInset === 'function' ? topInset : () => topInset
+      topInset: typeof topInset === 'function' ? topInset : () => topInset,
+      isLinkNavigation: () => linkNavigation
     }
   )
   const calls: TestDestination[] = []
@@ -50,6 +52,7 @@ function fixture(
           destArray: [null, { name: 'XYZ' }, 0, 800, 0],
           landing: landing + 50
         } as TestDestination)
+        call.afterInner = this.container.scrollTop
       }
       this.container.scrollTop = call.landing ?? landing
     }
@@ -66,21 +69,17 @@ const xyz = (y: number | null = 600, zoom: number | null = 0) =>
 afterEach(() => vi.restoreAllMocks())
 
 describe('explicit PDF destination top inset', () => {
-  it('deducts a non-zero inset once for a top-aligned XYZ destination', () => {
+  it('deducts a non-zero inset once for a top-aligned XYZ destination from a link', () => {
     const { container, viewer } = fixture(65, 100)
     viewer.scrollPageIntoView(xyz())
     expect(container.scrollTop).toBe(35)
   })
 
-  it('keeps the caller absolute alignment result after the inset pass', () => {
-    const { container, viewer } = fixture(30, 100)
-    viewer.scrollPageIntoView({
-      ...xyz(),
-      allowNegativeOffset: true
+  it('does not deduct zoom or alignTop destinations without a link source', () => {
+    const { container, viewer } = fixture(65, 100, {
+      linkNavigation: false
     })
-    expect(container.scrollTop).toBe(70)
-    // alignTop re-applies its absolute target after scrollPageIntoView.
-    container.scrollTop = 100
+    viewer.scrollPageIntoView({ ...xyz(), allowNegativeOffset: true })
     expect(container.scrollTop).toBe(100)
   })
 
@@ -88,6 +87,7 @@ describe('explicit PDF destination top inset', () => {
     const { container, viewer, calls } = fixture(65, 100)
     viewer.scrollPageIntoView({ ...xyz(), reenter: true } as TestDestination)
     expect(calls).toHaveLength(2)
+    expect(calls[0]!.afterInner).toBe(150)
     expect(container.scrollTop).toBe(35)
   })
 

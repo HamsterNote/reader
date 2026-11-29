@@ -943,6 +943,19 @@ export const PdfDocumentViewer = forwardRef<
     if (workerSrc) configurePdfJsWorker(workerSrc)
     const eventBus = new EventBus()
     const linkService = new PDFLinkService({ eventBus })
+    // Only link jumps opt into the top-inset compensation. PDF.js zoom also
+    // emits top-aligned XYZ destinations, so the destination alone is not
+    // enough to distinguish them.
+    let linkNavigationDepth = 0
+    const goToDestination = linkService.goToDestination.bind(linkService)
+    linkService.goToDestination = async (destination) => {
+      linkNavigationDepth++
+      try {
+        return await goToDestination(destination)
+      } finally {
+        linkNavigationDepth--
+      }
+    }
     const viewer = new CroppedPdfViewer(
       {
         container,
@@ -961,7 +974,8 @@ export const PdfDocumentViewer = forwardRef<
         topInset: () =>
           progressOptions.current.readingInsets?.top ??
           progressOptions.current.viewportTopInset ??
-          0
+          0,
+        isLinkNavigation: () => linkNavigationDepth > 0
       }
     )
     linkService.setViewer(viewer)

@@ -257,12 +257,12 @@ try {
       })
       close(
         insetDestination.pointTop,
-        insetDestination.hostTop + destinationInset,
-        'explicit PDF destination lands below the reader top inset'
+        insetDestination.hostTop,
+        'programmatic PDF destination must not consume the link-only top inset'
       )
       assert.equal(insetDestination.page, 2)
       report.checks.push({
-        name: 'PDF XYZ destination applies the reader top inset',
+        name: 'programmatic PDF XYZ destination ignores the link-only top inset',
         destinationInset,
         destination: insetDestination
       })

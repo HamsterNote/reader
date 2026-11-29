@@ -108,8 +108,17 @@ vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
   }
 
   class FakePDFLinkService {
-    setViewer() {}
+    private viewer: FakeViewerInstance | null = null
+    setViewer(viewer: FakeViewerInstance) {
+      this.viewer = viewer
+    }
     setDocument() {}
+    async goToDestination() {
+      this.viewer?.scrollPageIntoView({
+        pageNumber: 1,
+        destArray: [null, { name: 'XYZ' }, 0, 100, null]
+      })
+    }
     constructor() {
       hoisted.linkServiceInstances.push(this)
     }
@@ -672,6 +681,37 @@ describe('PdfDocumentViewer 接线', () => {
     expect(ref.current!.serializeSelection()!.text).toBe('Leftcolumn')
     expect(ranges[0].markerStyle?.backgroundColor).toBe('#c03080')
     expect(document.getSelection()!.rangeCount).toBe(0)
+  })
+
+  it('applies the inset only while PDFLinkService.goToDestination drives the viewer', async () => {
+    const ref = createRef<PdfDocumentViewerRef>()
+    const view = renderViewer(
+      {
+        readingInsets: { top: 65, bottom: 20, horizontal: 0 },
+        viewportTopInset: 65
+      },
+      ref
+    )
+    await act(async () => {})
+    const viewer = latestViewer()
+    const container = view.container.querySelector(
+      '.hamster-reader__pdf-viewer-container'
+    ) as HTMLElement
+    container.scrollTop = 200
+    act(() => {
+      viewer.scrollPageIntoView({
+        pageNumber: 1,
+        destArray: [null, { name: 'XYZ' }, 0, 100, null]
+      })
+    })
+    expect(container.scrollTop).toBe(200)
+    const linkService = hoisted.linkServiceInstances.at(-1) as {
+      goToDestination: () => Promise<void>
+    }
+    await act(async () => {
+      await linkService.goToDestination()
+    })
+    expect(container.scrollTop).toBe(135)
   })
 
   it('uses the official XYZ destination with safe insets while retaining the precise restored character', async () => {

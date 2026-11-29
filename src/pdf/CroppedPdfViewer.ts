@@ -18,6 +18,7 @@ type CropLayout = {
   crop: () => ReaderPageEdgeCrop | undefined
   pages: () => readonly number[]
   topInset?: () => number
+  isLinkNavigation?: () => boolean
 }
 
 function isTopAlignedExplicitDestination(
@@ -183,12 +184,16 @@ export class CroppedPdfViewer extends PDFViewer {
       super.scrollPageIntoView(options)
       if (!outermost) return
       if (!options.destArray) {
-        // Explicit PDF destinations retain their original content coordinates.
+        // Page-number-only navigation aligns the cropped page itself.
         this.alignCroppedPage(options.pageNumber)
         return
       }
       const topInset = this.cropLayout?.topInset?.() ?? 0
-      if (topInset > 0 && isTopAlignedExplicitDestination(options)) {
+      if (
+        topInset > 0 &&
+        this.cropLayout?.isLinkNavigation?.() &&
+        isTopAlignedExplicitDestination(options)
+      ) {
         const container = this.container
         if (!container) return
         const max = Math.max(0, container.scrollHeight - container.clientHeight)

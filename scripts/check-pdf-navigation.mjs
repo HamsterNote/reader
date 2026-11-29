@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
 
@@ -36,6 +36,17 @@ for (let p = 1; p <= 5; p++) {
       color: rgb(0.7, 0.8, 0.9)
     })
 }
+const generatedLinkTarget = doc.getPage(3)
+const generatedLink = doc.context.register(
+  doc.context.obj({
+    Type: 'Annot',
+    Subtype: 'Link',
+    Rect: [45, 1745, 450, 1766],
+    Border: [0, 0, 0],
+    Dest: [generatedLinkTarget.ref, PDFName.of('XYZ'), 0, 1762, null]
+  })
+)
+doc.getPage(0).node.addAnnot(generatedLink)
 const file = resolve(output, 'navigation.pdf')
 await writeFile(file, await doc.save())
 const server = await createServer({
@@ -85,6 +96,173 @@ try {
   })
   page.setDefaultTimeout(30000)
   page.on('pageerror', (error) => report.errors.push(error.message))
+
+  // Always-run generated link: internal Dest annotations and PDF.js zoom both
+  // arrive as XYZ destinations, so this must stay independent of external PDFs.
+  await page.goto(
+    `http://127.0.0.1:${server.httpServer.address().port}/pdf-navigation`
+  )
+  await page.locator('.pdfViewer .page').first().waitFor()
+  const generatedHost = page.locator('.hamster-reader__pdf-viewer-container')
+  const generatedAnnotation = page
+    .locator('.pdfViewer .annotationLayer a')
+    .first()
+  const gotoGeneratedPage = (index) =>
+    generatedHost.evaluate((element, index) => {
+      const sheet = element.querySelectorAll('.page')[index]
+      element.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))
+      element.scrollTop +=
+        sheet.getBoundingClientRect().top - element.getBoundingClientRect().top
+    }, index)
+  const measureGeneratedTitle = () =>
+    page.evaluate(() => {
+      const host = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const sheet = host.querySelectorAll('.page')[3]
+      const span = [...sheet.querySelectorAll('.textLayer span')].find((item) =>
+        item.textContent.includes('PAGE 4 LINE 000')
+      )
+      if (!span) return null
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      return {
+        hostTop: host.getBoundingClientRect().top,
+        titleTop: range.getBoundingClientRect().top,
+        scrollTop: host.scrollTop
+      }
+    })
+  const clickGeneratedLink = async (inset) => {
+    await page.evaluate(
+      (value) => window.pdfNavigationTest.setInset(value),
+      inset
+    )
+    await gotoGeneratedPage(0)
+    await generatedAnnotation.waitFor()
+    await generatedAnnotation.click()
+    await page
+      .locator('.pdfViewer .page')
+      .nth(3)
+      .locator('.textLayer span')
+      .first()
+      .waitFor({ timeout: 60000 })
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done))
+        )
+    )
+    const measured = await measureGeneratedTitle()
+    assert(measured, 'generated link target title must be measurable')
+    return measured
+  }
+  const generatedInsets = [65, 0]
+  const generatedMeasured = {}
+  for (const inset of generatedInsets)
+    generatedMeasured[inset] = await clickGeneratedLink(inset)
+  const generatedWithInset = generatedMeasured[65]
+  const generatedWithoutInset = generatedMeasured[0]
+  assert(
+    generatedWithInset.titleTop - generatedWithInset.hostTop >= 64,
+    `generated link inset 65 must keep the title below the safe top: ${JSON.stringify(generatedWithInset)}`
+  )
+  assert(
+    generatedWithoutInset.titleTop - generatedWithoutInset.hostTop < 10,
+    `generated link inset 0 must leave the title at the container top: ${JSON.stringify(generatedWithoutInset)}`
+  )
+  assert(
+    generatedWithInset.titleTop - generatedWithoutInset.titleTop > 60,
+    'a 65px inset must move the generated embedded-link destination down by 65px'
+  )
+  report.checks.push({
+    name: 'generated internal link respects the reader top inset',
+    withoutInset: generatedWithoutInset,
+    withInset: generatedWithInset
+  })
+  await page.screenshot({
+    path: resolve(output, 'generated-outline-inset.png')
+  })
+
+  // PDF.js zoom derives an XYZ destination from the current reading location.
+  // It must not consume the link-only inset compensation.
+  await page.evaluate(() => window.pdfNavigationTest.setInset(65))
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+  )
+  await page.evaluate(() => {
+    window.pdfNavigationViewer.currentScale = 1
+  })
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host?.querySelectorAll('.page')[2]
+    return !!sheet && Math.abs(sheet.getBoundingClientRect().height - 2400) < 2
+  })
+  await page.evaluate(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host.querySelectorAll('.page')[2]
+    host.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))
+    host.scrollTop +=
+      sheet.getBoundingClientRect().top - host.getBoundingClientRect().top
+    host.scrollTop += sheet.getBoundingClientRect().height / 2
+  })
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+  )
+  const measureGeneratedZoom = () =>
+    page.evaluate(() => {
+      const host = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const sheet = host.querySelectorAll('.page')[2]
+      const hostTop = host.getBoundingClientRect().top
+      const topInset =
+        Number.parseFloat(
+          getComputedStyle(host).getPropertyValue('--pdf-top-inset')
+        ) || 0
+      const safeTop = hostTop + topInset
+      const rect = sheet.getBoundingClientRect()
+      const scale = rect.height / 1800
+      return {
+        pageTop: rect.top,
+        pageHeight: rect.height,
+        scale,
+        topInset,
+        pdfY: (rect.bottom - safeTop) / scale,
+        scrollTop: host.scrollTop
+      }
+    })
+  const beforeZoom = await measureGeneratedZoom()
+  await page.evaluate(() => {
+    window.pdfNavigationViewer.currentScale = 1.25
+  })
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host?.querySelectorAll('.page')[2]
+    return !!sheet && Math.abs(sheet.getBoundingClientRect().height - 3000) < 2
+  })
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+  )
+  const afterZoom = await measureGeneratedZoom()
+  assert(
+    Math.abs(afterZoom.pdfY - beforeZoom.pdfY) <= 2,
+    `zoom must preserve the PDF y at the viewport top: ${JSON.stringify({ beforeZoom, afterZoom })}`
+  )
+  report.checks.push({
+    name: 'PDF.js zoom preserves the reading position with a link-only inset',
+    beforeZoom,
+    afterZoom
+  })
+
   if (outlineBytes) {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await page.goto(

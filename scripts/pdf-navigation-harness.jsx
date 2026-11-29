@@ -4,8 +4,16 @@ import { Reader } from '../src/components/Reader'
 import { PdfDocumentSession } from '../src/pdf/pdfDocumentSession'
 import { createPdfTextModeDocument } from '../src/pdf/pdfTextModeDocument'
 import { configurePdfJsWorker } from '../src/pdf/pdfjsRuntime'
+import { PDFViewer } from '../src/pdf/pdfViewerLib'
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import '../src/styles/index.scss'
+
+// Browser-only observation of the real viewer, without a production debug API.
+const updateViewer = PDFViewer.prototype.update
+PDFViewer.prototype.update = function () {
+  window.pdfNavigationViewer = this
+  return updateViewer.call(this)
+}
 
 configurePdfJsWorker(workerSrc)
 const bytes = new Uint8Array(
