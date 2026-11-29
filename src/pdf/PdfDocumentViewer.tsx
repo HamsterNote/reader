@@ -39,6 +39,10 @@ import {
   CroppedPdfViewer,
   isTopAlignedXyzDestination
 } from './CroppedPdfViewer'
+import {
+  createPdfPinchZoom,
+  type PdfPinchZoomController
+} from './pdfPinchZoom'
 import { groupHiddenPages, normalizeHiddenPageNumbers } from './hiddenPages'
 import { PdfHiddenPageGroupControls } from './PdfHiddenPageGroupControls'
 import { PdfHiddenPageRestoreModal } from './PdfHiddenPageRestoreModal'
@@ -390,10 +394,17 @@ export const PdfDocumentViewer = forwardRef<
   const containerRef = useRef<HTMLDivElement>(null)
   const viewerElementRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<PDFViewer | null>(null)
+  const scalePropRef = useRef(scale)
+  scalePropRef.current = scale
   const eventBusRef = useRef<EventBus | null>(null)
   const linkServiceRef = useRef<PDFLinkService | null>(null)
   const sessionManagerRef = useRef(new PdfSessionManager())
   const documentRef = useRef<PDFDocumentProxy | null>(null)
+  const pinchZoomRef = useRef<PdfPinchZoomController | null>(null)
+  // 1× 基准比例：文档/视口/裁切下的常规比例，或宿主显式缩放值。
+  const baselineScaleRef = useRef(scale ?? defaultScale)
+  // 手势写入的倍率；宿主 scale 属性未变时不回写覆盖。
+  const gestureScaleRef = useRef<{ prop: number | undefined } | null>(null)
   const failedTextPages = useRef(new Set<number>())
   const progressOptions = useRef(props)
   progressOptions.current = props
@@ -959,6 +970,8 @@ export const PdfDocumentViewer = forwardRef<
         textLayerMode: 1,
         annotationMode: AnnotationMode.ENABLE,
         annotationEditorMode: 0,
+        // 双指放大由 reader 自研手势接管，禁用 PDF.js 内建触控缩放。
+        supportsPinchToZoom: false,
         removePageBorders: true
       },
       {
@@ -1027,6 +1040,27 @@ export const PdfDocumentViewer = forwardRef<
     eventBusRef.current = eventBus
     linkServiceRef.current = linkService
 
+    pinchZoomRef.current?.dispose()
+    const pinchContainer = containerRef.current
+    const pinchContent = viewerElementRef.current
+    pinchZoomRef.current =
+      pinchContainer && pinchContent
+        ? createPdfPinchZoom({
+            container: pinchContainer,
+            content: pinchContent,
+            getViewer: () => viewerRef.current,
+            getBaseline: () => baselineScaleRef.current,
+            getSafeInsets: () => ({
+              top: progressOptions.current.readingInsets?.top ?? 0,
+              bottom: progressOptions.current.readingInsets?.bottom ?? 0
+            }),
+            reducedMotion: () =>
+              pinchContainer.ownerDocument.defaultView?.matchMedia?.(
+                '(prefers-reduced-motion: reduce)'
+              ).matches ?? false
+          })
+        : null
+
     const handleTextLayerRendered = (event: TextLayerRenderedEvent) => {
       // PDF.js emits the PDFPageView, whose div also contains canvas and
       // annotation layers. Enhancing that div can delete a valid context.
@@ -1087,8 +1121,12 @@ export const PdfDocumentViewer = forwardRef<
     }
     const handleScaleChanging = (event: { scale: number }) => {
       applyPageCrop()
+      // 手势期间的倍率由自研控制器管理，1× 基准只由非手势变化更新。
+      const pinching = pinchZoomRef.current?.isActive() ?? false
+      if (pinching) gestureScaleRef.current = { prop: scalePropRef.current }
+      else if (!isRestoringLayout()) baselineScaleRef.current = event.scale
       const stable = lastStablePosition.current
-      if (!isRestoringLayout() && stable)
+      if (!pinching && !isRestoringLayout() && stable)
         restoredPosition.current ??= { anchor: stable, publishProgress: false }
       callbacksRef.current.onScaleChange?.(event.scale)
       // viewport 变化后叠加层按持久化坐标重投影。
@@ -1116,6 +1154,8 @@ export const PdfDocumentViewer = forwardRef<
       setOverlayPages(pages)
       fitCroppedWidth()
       applyPageCrop()
+      // 初始适宽/默认比例即 1× 基准（手势倍率以此夹取）。
+      baselineScaleRef.current = viewer.currentScale
     }
     const handlePageRendered = (event: { pageNumber: number }) => {
       if (!visiblePagesRef.current.includes(event.pageNumber)) return
@@ -1181,6 +1221,8 @@ export const PdfDocumentViewer = forwardRef<
       eventBus.off('rotationchanging', handleRotation)
       textLayerObserver.disconnect()
       resize.disconnect()
+      pinchZoomRef.current?.dispose()
+      pinchZoomRef.current = null
       pendingAnchor.current?.done()
       pendingAnchor.current = null
       setViewerDocument(viewer, null)
@@ -1206,6 +1248,9 @@ export const PdfDocumentViewer = forwardRef<
     restoredPosition.current = null
     lastStablePosition.current = null
     restoredTextPosition.current = null
+    pinchZoomRef.current?.reset()
+    gestureScaleRef.current = null
+    baselineScaleRef.current = scale ?? defaultScale
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation cancelled', 'AbortError')
     )
@@ -1307,6 +1352,12 @@ export const PdfDocumentViewer = forwardRef<
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer || scale === undefined) return
+    const gesture = gestureScaleRef.current
+    if (gesture) {
+      // 宿主属性未变时保留手势倍率，避免整帧回写把双指缩放重置。
+      if (gesture.prop === scale) return
+      gestureScaleRef.current = null
+    }
     if (Math.abs(viewer.currentScale - scale) > 0.001) {
       if (!isRestoringLayout()) cancelLayoutRestore()
       viewer.currentScale = scale
