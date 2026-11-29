@@ -617,13 +617,16 @@ function whenEnabled<Value>(enabled: boolean, value: Value): Value | undefined {
 function useReaderLayoutZoom() {
   const [layoutZoom, setLayoutZoom] = useState<ReaderLayoutZoom>('fit-width')
   const [resolvedLayoutScale, setResolvedLayoutScale] = useState(1)
+  const [layoutZoomRevision, setLayoutZoomRevision] = useState(0)
   const handleLayoutZoomChange = useCallback((nextZoom: ReaderLayoutZoom) => {
     setLayoutZoom(nextZoom)
+    setLayoutZoomRevision((revision) => revision + 1)
     if (nextZoom !== 'fit-width') setResolvedLayoutScale(nextZoom)
   }, [])
 
   return {
     layoutZoom,
+    layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
     handleLayoutZoomChange
@@ -1035,6 +1038,7 @@ export function Reader({
     useState<ReaderTouchPanMode>('single-finger')
   const {
     layoutZoom,
+    layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
     handleLayoutZoomChange
@@ -2547,6 +2551,7 @@ export function Reader({
             onSelectText={onSelectText}
             useVirtualPaper={useVirtualPaper}
             nativeLayoutZoom={layoutZoom}
+            nativeLayoutZoomRevision={layoutZoomRevision}
             onNativeLayoutScaleChange={setResolvedLayoutScale}
             scale={whenEnabled(
               useVirtualPaper && resolvedVirtualPaperState === undefined,

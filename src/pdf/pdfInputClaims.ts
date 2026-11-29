@@ -9,6 +9,7 @@
 type Claim = {
   /** 交互所在元素：用来判断认领属于哪个阅读器实例。 */
   scope: Element
+  owner?: Element
   cancel: () => void
   /**
    * true：进行中的显式拖拽（手柄、宿主/侧栏拖动），双指不得抢占；
@@ -23,19 +24,33 @@ const claims = new Set<Claim>()
 export function claimPdfInput(
   scope: Element | null,
   cancel: () => void,
-  options?: { blocking?: boolean }
+  options?: { blocking?: boolean; owner?: Element }
 ): () => void {
   if (!scope) return () => undefined
-  const claim: Claim = { scope, cancel, blocking: options?.blocking === true }
+  const claim: Claim = {
+    scope,
+    cancel,
+    owner: options?.owner,
+    blocking: options?.blocking === true
+  }
   claims.add(claim)
   return () => {
     claims.delete(claim)
   }
 }
 
-const related = (claim: Claim, root: Element) =>
-  claim.scope.isConnected &&
-  (root.contains(claim.scope) || claim.scope.contains(root))
+function related(claim: Claim, root: Element) {
+  if (claim.owner) return claim.owner === root
+  const reader = claim.scope.closest('.hamster-reader')
+  if (reader) return reader === root
+  if (root.contains(claim.scope)) return true
+  // A wrapper may own its only reader. A shared host must name the column
+  // for this drag at registration time.
+  return (
+    claim.scope.contains(root) &&
+    claim.scope.querySelectorAll('.hamster-reader').length <= 1
+  )
+}
 
 /** 是否有进行中的显式拖拽认领（双指不得抢占）。 */
 export function hasBlockingPdfInputClaim(root: Element): boolean {
@@ -43,8 +58,15 @@ export function hasBlockingPdfInputClaim(root: Element): boolean {
     if (!claim.scope.isConnected) claims.delete(claim)
     else if (claim.blocking && related(claim, root)) return true
   }
-  const marked = root.querySelector('[data-pdf-input-claim="block"]')
-  return marked !== null
+  return markedClaims(root, '[data-pdf-input-claim="block"]').length > 0
+}
+
+function markedClaims(root: Element, selector: string) {
+  return Array.from(root.querySelectorAll(selector)).filter(
+    (element) =>
+      !root.matches('.hamster-reader') ||
+      element.closest('.hamster-reader') === root
+  )
 }
 
 /**
@@ -68,10 +90,11 @@ export function cancelPdfInputClaims(root: Element): boolean {
 
 /** 供没有直接引用认领模块的宿主使用：带标记的元素同样会被取消。 */
 export function cancelMarkedInputClaims(root: Element): boolean {
-  const marked = root.querySelectorAll(
+  const marked = markedClaims(
+    root,
     '[data-pdf-input-claim]:not([data-pdf-input-claim="block"])'
   )
-  for (const element of Array.from(marked)) {
+  for (const element of marked) {
     element.removeAttribute('data-pdf-input-claim')
     element.dispatchEvent(
       new CustomEvent('pdf-input-cancel', { bubbles: true, composed: true })

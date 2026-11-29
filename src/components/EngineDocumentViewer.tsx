@@ -2076,6 +2076,7 @@ export function EngineDocumentViewer(props: Props) {
                 : props.scale
             }
             defaultScale={props.defaultScale}
+            scaleRevision={props.nativeLayoutZoomRevision}
             fitWidth={props.nativeLayoutZoom === 'fit-width'}
             ranges={ranges}
             rects={rects}

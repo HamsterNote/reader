@@ -125,9 +125,9 @@ try {
       container.scrollTop += rect.top - containerRect.top - 24
     }, pageNumber)
 
-  const hardReset = async (pageCount = 3) => {
+  const hardReset = async (pageCount = 3, query = '') => {
     await page.goto(
-      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/pdf-pinch-zoom.html`
+      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/pdf-pinch-zoom.html${query}`
     )
     await page.waitForFunction(() => window.pdfPinchHarness?.ready)
     await page.waitForFunction((count) => {
@@ -290,6 +290,27 @@ try {
       await touch('touchMove', pairs({ x: over.x - step * 25, y: over.y }, 100))
     await frame()
     const dampedRight = await metrics()
+    await page.evaluate(() => {
+      const content = document.querySelector('.pdfViewer')
+      window.reboundDuration = new Promise((done) => {
+        document.addEventListener(
+          'touchend',
+          () => {
+            const released = performance.now()
+            const observer = new MutationObserver(() => {
+              if (content.style.transform) return
+              observer.disconnect()
+              done(performance.now() - released)
+            })
+            observer.observe(content, {
+              attributes: true,
+              attributeFilter: ['style']
+            })
+          },
+          { capture: true, once: true }
+        )
+      })
+    })
     await finish()
     const rightX = Number(
       /translate3d\((-?[\d.]+)px/.exec(dampedRight.transform)?.[1] ?? 0
@@ -308,7 +329,8 @@ try {
     await wait(100)
     const midRebound = await metrics()
     assert(midRebound.transform !== '', 'C3 rebound still animating at 100ms')
-    await wait(300)
+    const reboundMs = await page.evaluate(() => window.reboundDuration)
+    assert(reboundMs <= 250, `C3 rebound took ${reboundMs}ms`)
     const rebound = await metrics()
     assert.equal(rebound.transform, '', 'C3 rebound clears transform by 400ms')
     near(
@@ -336,7 +358,17 @@ try {
       /translate3d\((-?[\d.]+)px/.exec(dampedLeft.transform)?.[1] ?? 0
     )
     assert(leftX > 0, `C3 left-edge damping must be positive, got ${leftX}`)
-    await wait(400)
+    await wait(50)
+    assert.notEqual(
+      (await metrics()).transform,
+      '',
+      'C3 interrupt a live rebound'
+    )
+    await touch('touchStart', pairs(mid, 80))
+    await touch('touchMove', pairs({ x: mid.x - 32, y: mid.y }, 80))
+    await frame()
+    near((await metrics()).scrollLeft, 32, 2, 'C3 resumed layout anchor')
+    await finish()
     assert.equal(
       (await metrics()).transform,
       '',
@@ -346,7 +378,7 @@ try {
       case: 'C3',
       rightX,
       leftX,
-      reboundAfterMs: 400
+      reboundMs
     })
   }
 
@@ -436,6 +468,12 @@ try {
         document.querySelectorAll('.hamster-reader__pdf-highlight-rect').length
     )
     assert.equal(pinchSelection, 0, 'C5 no highlight committed')
+    const selectionUI = await page
+      .locator(
+        '.hamster-reader__pdf-selection-preview, .hamster-reader__engine-handle, .hsn-selection-popover'
+      )
+      .count()
+    assert.equal(selectionUI, 0, 'C5 no managed selection after release')
     assert(
       (await metrics()).scale > baseline + 0.05,
       'C5 pinch still scales after long-press handoff'
@@ -492,6 +530,7 @@ try {
     report.cases.push({
       case: 'C5',
       holdMenu: holdToolbar,
+      selectionUI,
       hostCancels: (await counts()).hostCancels,
       blockedScale: Number(
         (blockedAfter.scale - blockedBefore.scale).toFixed(4)
@@ -553,7 +592,12 @@ try {
     )
 
     // 同实例换源（不重挂）：旧手势状态清理，新文档回到基准。
-    await pinchTo((await metrics()).anchor ?? marker, 80, 160)
+    const center = { x: 190, y: 300 }
+    const alive = pairs(center, 140)
+    await gesture(pairs(center, 80), alive)
+    const scroller = await page
+      .locator('.hamster-reader__pdf-viewer-container')
+      .elementHandle()
     await page.evaluate(() =>
       window.pdfPinchHarness.swapSameInstance('secondary')
     )
@@ -564,6 +608,37 @@ try {
     )
     await frame()
     const swapped = await metrics()
+    const sameScroller = await scroller.evaluate(
+      (element) =>
+        element ===
+        document.querySelector('.hamster-reader__pdf-viewer-container')
+    )
+    assert.equal(sameScroller, true, 'C6 swap retains scroller')
+    const newPair = pairs({ x: 190, y: 400 }, 80).map((point) => ({
+      ...point,
+      id: point.id + 2
+    }))
+    await touch('touchStart', [...alive, ...newPair])
+    await touch('touchMove', [
+      ...pairs(center, 220),
+      { ...newPair[0], x: 70 },
+      { ...newPair[1], x: 310 }
+    ])
+    await frame()
+    near(
+      (await metrics()).scale,
+      swapped.scale,
+      0.001,
+      'C6 old batch survives source change'
+    )
+    await finish()
+    await pinchTo(center, 80, 160)
+    near(
+      (await metrics()).scale,
+      swapped.scale * 2,
+      0.02,
+      'C6 fresh batch on replacement'
+    )
     near(swapped.scrollLeft, 0, 2, 'C6 same-instance swap horizontal baseline')
     assert.equal(swapped.touchAction, 'pan-x pan-y', 'C6 swap touch-action')
     assert.equal(swapped.transform, '', 'C6 swap clears transform')
@@ -595,6 +670,8 @@ try {
       'C6 tool switch resets touch-action'
     )
     await touch('touchMove', pairs(midTool.anchor, 220))
+    await touch('touchStart', [...pairs(midTool.anchor, 220), newPair[0]])
+    await touch('touchMove', [...pairs(midTool.anchor, 150), newPair[0]])
     await frame()
     near(
       (await metrics()).scale,
@@ -635,6 +712,7 @@ try {
     }, backGen)
     report.cases.push({
       case: 'C6',
+      sameScroller,
       cancelledScale: cancelled.scale,
       touchAction: swapped.touchAction
     })
@@ -846,7 +924,38 @@ try {
       'C10 pinch takes over drawing tool'
     )
     await page.evaluate(() => window.pdfPinchHarness.setTool('text-selection'))
-    report.cases.push({ case: 'C10', positivePaintings: positive.paintings })
+    await hardReset()
+    await page.evaluate(() => window.pdfPinchHarness.setTool('drawing'))
+    await page.waitForSelector('.hamster-reader__drawing-layer')
+    const stroke = async () => {
+      await touch('touchStart', [{ id: 1, ...marker }])
+      await touch('touchMove', [{ id: 1, x: marker.x + 16, y: marker.y + 8 }])
+      await frame()
+    }
+    await stroke()
+    await finish()
+    const touchPositive = (await counts()).paintings
+    assert.equal(touchPositive, 1, 'C10 a CDP touch stroke commits once')
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await stroke()
+    const mid = { x: marker.x + 56, y: marker.y + 8 }
+    await gesture(pairs(mid, 80), pairs(mid, 160))
+    await finish()
+    assert.equal(
+      (await counts()).paintings,
+      0,
+      'C10 second finger cancels touch stroke'
+    )
+    assert(
+      (await metrics()).scale > start.scale + 0.05,
+      'C10 touch pinch owns drawing'
+    )
+    report.cases.push({
+      case: 'C10',
+      positivePaintings: positive.paintings,
+      touchPositive,
+      touchCancelled: (await counts()).paintings
+    })
   }
 
   // ---- C11 侧栏宿主拖拽：阻塞/可取消标记 ----
@@ -939,12 +1048,55 @@ try {
       'C12 external change rebases'
     )
     await selectZoom('适配宽度')
-    report.cases.push({ case: 'C12', unit: Number(unit.toFixed(3)) })
+    await hardReset(3, '?viewer')
+    await page.evaluate(() => window.pdfPinchHarness.setScale(1))
+    await frame()
+    const mid = { x: 190, y: 300 }
+    await gesture(pairs(mid, 80), pairs(mid, 160))
+    const gestureScale = (await metrics()).scale
+    const echoes = await page.evaluate(() =>
+      window.pdfPinchHarness
+        .scaleEchoes()
+        .filter((value) => value > 1 && value < 2)
+    )
+    assert(echoes.length >= 3, 'C12 distinct intermediate notices')
+    await page.evaluate(() => window.pdfPinchHarness.setScale(0.5))
+    await frame()
+    near((await metrics()).scale, gestureScale, 0.01, 'C12 command deferred')
+    await page.evaluate((v) => window.pdfPinchHarness.setScale(v), echoes[0])
+    await frame()
+    await finish()
+    const commandScale = (await metrics()).scale
+    near(commandScale, unit / 2, 0.01, 'C12 pending command survives echo')
+    for (const value of echoes.slice(1, 4).reverse()) {
+      await frame()
+      await page.evaluate((v) => window.pdfPinchHarness.setScale(v), value)
+      await frame()
+      near((await metrics()).scale, commandScale, 0.001, 'C12 multi-frame echo')
+    }
+    const same = echoes[1]
+    await page.evaluate((v) => window.pdfPinchHarness.setScale(v, true), same)
+    await frame()
+    const explicit = (await metrics()).scale
+    near(
+      explicit,
+      same * unit,
+      0.01,
+      'C12 revision disambiguates identical prop'
+    )
+    report.cases.push({
+      case: 'C12',
+      unit: Number(unit.toFixed(3)),
+      gestureScale,
+      commandScale,
+      echoes,
+      explicit
+    })
   }
 
   // ---- C13 进度门控：暂停 / 结束 / 取消 / 跨页 ----
   {
-    const start = await hardReset()
+    const start = await hardReset(3, '?viewer')
     const marker = start.anchor
     await page.evaluate(() => window.pdfPinchHarness.clearSamples())
     await touch('touchStart', pairs(marker, 80))
@@ -961,11 +1113,14 @@ try {
     }
     await finish()
     await wait(400)
-    const afterEnd = await samples()
-    assert(
-      afterEnd.length >= 1 && afterEnd.length <= 2,
-      `C13 exactly one stable report after end, got ${afterEnd.length}`
+    await page.evaluate(() =>
+      document
+        .querySelector('.hamster-reader__pdf-viewer-container')
+        .dispatchEvent(new Event('scrollend'))
     )
+    await frame()
+    const afterEnd = await samples()
+    assert.equal(afterEnd.length, 1, 'C13 exactly one viewer report after end')
     assert.equal(afterEnd.at(-1).page, 2, 'C13 settled report stays on page 2')
 
     // 取消：回到手势前位置，仍只上报一次稳定锚点。
@@ -983,12 +1138,12 @@ try {
     await finish('touchCancel')
     await wait(400)
     const afterCancel = await samples()
-    // 取消回到手势前的位置：该位置已上报过，宿主去重后允许 0–1 次上报。
-    assert(
-      afterCancel.length <= 1,
-      `C13 cancel has no phantom reports, got ${afterCancel.length}`
+    assert.deepEqual(
+      afterCancel,
+      afterEnd,
+      'C13 exactly one report at restored percentage'
     )
-    if (afterCancel.length === 1) {
+    {
       assert.equal(
         afterCancel.at(-1).page,
         beforeCancel.pages.findIndex(
@@ -1004,8 +1159,7 @@ try {
         '.hamster-reader__pdf-viewer-container'
       )
       const pages = container.querySelectorAll('.page')
-      container.scrollTop =
-        pages[1].offsetTop + pages[1].offsetHeight - container.clientHeight / 2
+      container.scrollTop = pages[1].offsetTop + pages[1].offsetHeight - 100
     })
     await frame()
     const gap = await page.evaluate(() => {
@@ -1016,11 +1170,16 @@ try {
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
     })
     await page.evaluate(() => window.pdfPinchHarness.clearSamples())
-    await gesture(pairs(gap, 80), pairs(gap, 160))
+    assert(
+      (await metrics()).pages[1].top < 0 && (await metrics()).pages[2].top > 0,
+      'C13 viewport starts on page 2'
+    )
+    await gesture(pairs(gap, 80), pairs({ x: gap.x, y: 60 }, 160))
     await finish()
     await wait(400)
     const cross = await samples()
-    assert(cross.length >= 1, 'C13 cross-page pinch reports once')
+    assert.equal(cross.length, 1, 'C13 cross-page viewer report count')
+    assert.equal(cross[0].page, 3, 'C13 anchor advanced to page 3')
     const visiblePage =
       (await page.evaluate(() => {
         const container = document.querySelector(
@@ -1047,6 +1206,8 @@ try {
       case: 'C13',
       afterEnd: afterEnd.length,
       afterCancel: afterCancel.length,
+      restored: afterCancel[0],
+      crossCount: cross.length,
       crossPage: cross.at(-1).page
     })
   }
@@ -1127,8 +1288,53 @@ try {
       selected.popover + selected.preview + selected.handles > 0,
       `C15 single-finger long press still selects: ${JSON.stringify(selected)}`
     )
+    const handle = await page
+      .locator('.hamster-reader__engine-handle')
+      .last()
+      .boundingBox()
+    const owner = {
+      id: 3,
+      x: handle.x + handle.width / 2,
+      y: handle.y + handle.height / 2
+    }
+    const body = { x: 190, y: 400 }
+    const dragging = page.locator('[data-pdf-handle-dragging]')
+    await touch('touchStart', [owner])
+    assert.equal(await dragging.count(), 1, 'C15 handle owns drag')
+    await touch('touchMove', [{ ...owner, x: owner.x + 4 }])
+    await touch('touchStart', [
+      { ...owner, x: owner.x + 4 },
+      pairs(body, 80)[0]
+    ])
+    await touch('touchStart', [
+      { ...owner, x: owner.x + 4 },
+      ...pairs(body, 80)
+    ])
+    await touch('touchMove', [
+      { ...owner, x: owner.x + 12 },
+      ...pairs(body, 200)
+    ])
+    await frame()
+    assert.equal(
+      await dragging.count(),
+      1,
+      'C15 third finger preserves active handle'
+    )
+    near((await metrics()).scale, start.scale, 0.001, 'C15 handle has priority')
+    await finish()
+    assert.equal(await dragging.count(), 0, 'C15 owner releases claim')
+    await pinchTo(body, 80, 160)
+    assert(
+      (await metrics()).scale > start.scale + 0.05,
+      'C15 next gesture recovers'
+    )
     await page.evaluate(() => window.getSelection()?.removeAllRanges())
-    report.cases.push({ case: 'C15', selected })
+    report.cases.push({
+      case: 'C15',
+      selected,
+      thirdFingerScale: start.scale,
+      recoveredScale: (await metrics()).scale
+    })
   }
 
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)

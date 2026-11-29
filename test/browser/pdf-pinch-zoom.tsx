@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Reader } from '../../src/index'
+import { PdfDocumentViewer } from '../../src/pdf/PdfDocumentViewer'
 import { claimPdfInput } from '../../src/pdf/pdfInputClaims'
 import type { ReaderData, ReaderPageTool } from '../../src/index'
 import '../../src/styles/index.scss'
@@ -206,6 +207,7 @@ function Harness() {
   const [tool, setTool] = useState<ReaderPageTool>('text-selection')
   const [data, setData] = useState<ReaderData>({})
   const [scale, setScale] = useState<number | undefined>(undefined)
+  const [revision, setRevision] = useState(0)
   const hostClaim = useRef<(() => void) | null>(null)
   const scaleRef = useRef<number | null>(null)
   // 宿主必须提供稳定的 engineSource 身份，否则 PdfDocumentViewer 每次
@@ -231,7 +233,10 @@ function Harness() {
     setKey((current) => current + 1)
   }
   control.setTool = (value) => setTool(value)
-  control.setScale = (value) => setScale(value ?? undefined)
+  control.setScale = (value, explicit) => {
+    setScale(value ?? undefined)
+    if (explicit) setRevision((previous) => previous + 1)
+  }
   control.echoScale = () => {
     if (scaleRef.current !== null) setScale(scaleRef.current)
   }
@@ -291,11 +296,39 @@ function Harness() {
     })
   }
 
+  if (new URLSearchParams(location.search).has('viewer')) {
+    return (
+      <div
+        className='hamster-reader'
+        style={{ position: 'relative', width: 380, height: 640 }}
+      >
+        <PdfDocumentViewer
+          source={engineSource}
+          workerSrc={workerUrl}
+          scale={scale}
+          scaleRevision={revision}
+          fitWidth={scale === undefined}
+          onScaleChange={(value) => echoLog.push(value)}
+          onReadingPositionChange={(result) => {
+            if (
+              result.status !== 'ready' ||
+              !('verticalPercentage' in result.position)
+            ) {
+              sampleLog.push({ page: 0, percentage: -1 })
+              return
+            }
+            const { pageNumber, verticalPercentage } = result.position
+            sampleLog.push({ page: pageNumber, percentage: verticalPercentage })
+          }}
+        />
+      </div>
+    )
+  }
   const reader = (column: number, width: number) => (
     <div style={{ width, height: 640, position: 'relative' }}>
       <div style={{ position: 'absolute', inset: 0, height: '100%' }}>
         <Reader
-          key={`${doc}-${key}-${column}`}
+          key={`${key}-${column}`}
           engineSource={engineSource}
           renderMode='layout'
           selectedTool={tool}
@@ -307,12 +340,6 @@ function Harness() {
           }}
           onDataChange={(next) => {
             setData(next)
-            const progress = next.layoutReadingProgress
-            if (progress && 'verticalPercentage' in progress)
-              sampleLog.push({
-                page: progress.pageNumber,
-                percentage: progress.verticalPercentage
-              })
           }}
           onCreateRect={() => {
             counters.rects += 1
@@ -379,7 +406,7 @@ declare global {
       samples: () => { page: number; percentage: number }[]
       counts: () => typeof counters
       setDoc: (doc: DocName) => void
-      setScale: (scale: number | null) => void
+      setScale: (scale: number | null, explicit?: boolean) => void
       echoScale: () => void
       scaleEchoes: () => number[]
       generation: () => number
@@ -400,7 +427,7 @@ const control: {
   listenMarkerCancel: () => void
   clearSamples: () => void
   resetCounters: () => void
-  setScale: (value: number | null) => void
+  setScale: (value: number | null, explicit?: boolean) => void
   echoScale: () => void
 } = {
   setDoc: () => undefined,
@@ -440,7 +467,7 @@ window.pdfPinchHarness = {
   samples: () => sampleLog.map((sample) => ({ ...sample })),
   counts: () => ({ ...counters }),
   setDoc: (doc) => control.setDoc(doc),
-  setScale: (value) => control.setScale(value),
+  setScale: (value, explicit) => control.setScale(value, explicit),
   echoScale: () => control.echoScale(),
   scaleEchoes: () => [...echoLog],
   generation: () => renderGeneration

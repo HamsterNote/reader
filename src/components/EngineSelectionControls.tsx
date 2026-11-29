@@ -183,7 +183,6 @@ export function EngineSelectionControls({
     clientY: number
   } | null>(null)
   const cancelDrag = useRef<() => void>(() => {})
-  // 双指接管时取消进行中的手柄拖拽并恢复原选区。
   const claimRelease = useRef<(() => void) | null>(null)
   const startScroll = useRef<() => void>(() => {})
   const callbacks = useRef({
@@ -208,6 +207,7 @@ export function EngineSelectionControls({
     let scrollFrame = 0
     let scrollTime = 0
     let scrollRemainder = 0
+    let bypassed = false
     const stopScroll = () => {
       cancelAnimationFrame(scrollFrame)
       scrollFrame = 0
@@ -221,7 +221,7 @@ export function EngineSelectionControls({
       const active = drag.current
       if (!active || (event && event.pointerId !== active.pointer)) return
       // The release can contain a newer point than the last pointermove.
-      replayRelease(event)
+      if (!bypassed) replayRelease(event)
       if (drag.current !== active) return
       drag.current = null
       claimRelease.current?.()
@@ -235,6 +235,7 @@ export function EngineSelectionControls({
       callbacks.current.magnifier?.end()
       if (
         event?.type === 'pointerup' &&
+        !bypassed &&
         active.valid &&
         active.current.startContainer.isConnected &&
         active.current.endContainer.isConnected &&
@@ -391,6 +392,7 @@ export function EngineSelectionControls({
         return
       }
       event.preventDefault()
+      bypassed = false
       active.clientX = event.clientX
       active.clientY = event.clientY
       update(active)
@@ -405,7 +407,19 @@ export function EngineSelectionControls({
       // A fresh down is a new gesture, including WebKit's reused mouse ID.
       // Recover a session whose terminal pointer event never reached us.
       const active = drag.current
-      if (!active) return
+      if (!active) {
+        bypassed = false
+        return
+      }
+      if (pdfHandles && event.pointerId !== active.pointer) {
+        // An outside press abandons the draft unless the owner resumes moving.
+        // Its up/cancel must never release the owner's capture or pinch claim.
+        bypassed = !(
+          event.target instanceof Node &&
+          containerRef.current?.contains(event.target)
+        )
+        return
+      }
       if (
         showPopoverWhileDragging &&
         event.target instanceof Node &&
@@ -426,14 +440,12 @@ export function EngineSelectionControls({
     const touchStart = (event: TouchEvent) => {
       const active = drag.current
       if (!active || !usesTouchMagnifier(active.pointerType)) return
-      if (event.touches.length !== 1) {
-        finish()
-        return
-      }
       // Pointerdown precedes touchstart. Bind only the touch on our handle;
       // an unrelated finger must never move or commit this endpoint.
-      if (event.target === active.element)
-        active.touch = event.changedTouches[0]?.identifier
+      if (active.touch === undefined)
+        active.touch = Array.from(event.changedTouches).find(
+          (touch) => (touch.target ?? event.target) === active.element
+        )?.identifier
     }
     const touchPoint = (event: TouchEvent, type: string): DragPoint | null => {
       const active = drag.current

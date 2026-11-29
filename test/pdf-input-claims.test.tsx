@@ -72,6 +72,21 @@ it('never cancels a blocking drag claim', () => {
   }
 })
 
+it('limits a shared wrapper drag to the column that started the session', () => {
+  const wrapper = makeRoot()
+  const left = makeRoot()
+  const right = makeRoot()
+  left.className = right.className = 'hamster-reader'
+  wrapper.append(left, right)
+  const release = claimPdfInput(wrapper, vi.fn(), { blocking: true })
+  const end = claimPdfInput(wrapper, vi.fn(), { blocking: true, owner: left })
+  expect(hasBlockingPdfInputClaim(left)).toBe(true)
+  expect(hasBlockingPdfInputClaim(right)).toBe(false)
+  end()
+  expect(hasBlockingPdfInputClaim(left)).toBe(false)
+  release()
+})
+
 it('drops disconnected claims instead of reporting them blocking', () => {
   const root = makeRoot()
   const detached = document.createElement('div')

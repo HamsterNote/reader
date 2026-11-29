@@ -547,6 +547,7 @@ export type IntermediateDocumentViewerProps = {
   nativeLayoutZoom?: ReaderLayoutZoom
   /** 非 VirtualPaper 模式解析出实际缩放比例时触发。 */
   onNativeLayoutScaleChange?: (scale: number) => void
+  nativeLayoutZoomRevision?: number
   /**
    * Controlled zoom scale. When provided, internal wheel/pinch gestures do not
    * mutate scale state; they call `onScaleChange` with the next clamped value

@@ -144,6 +144,8 @@ export type PdfDocumentViewerProps = PdfOcrOptions & {
   readonly documentOptions?: Readonly<Record<string, unknown>>
   readonly className?: string
   readonly scale?: number
+  /** Change alongside scale to issue an explicit command, even at an echoed value. */
+  readonly scaleRevision?: number
   readonly defaultScale?: number
   readonly fitWidth?: boolean
   readonly onScaleChange?: (scale: number) => void
@@ -395,8 +397,6 @@ export const PdfDocumentViewer = forwardRef<
   const containerRef = useRef<HTMLDivElement>(null)
   const viewerElementRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<PDFViewer | null>(null)
-  const scalePropRef = useRef(scale)
-  scalePropRef.current = scale
   const eventBusRef = useRef<EventBus | null>(null)
   const linkServiceRef = useRef<PDFLinkService | null>(null)
   const sessionManagerRef = useRef(new PdfSessionManager())
@@ -405,13 +405,15 @@ export const PdfDocumentViewer = forwardRef<
   // 1× 基准比例：文档/视口/裁切下的常规比例，或宿主显式缩放值。
   const baselineScaleRef = useRef(scale ?? defaultScale)
   // 手势写入的倍率：记录本手势实际发出的值，用于区分宿主延迟回传。
-  const gestureScaleRef = useRef<{
-    prop: number | undefined
-    sent: number
-  } | null>(null)
+  const gestureScales = useRef(new Set<number>())
+  const pendingScale = useRef<number | undefined>(undefined)
+  const scaleRevision = useRef(props.scaleRevision)
   // 手势（含回弹）进行中：阅读进度停稳门控据此暂停采样。
   const gestureActiveRef = useRef(false)
   const flushProgressRef = useRef<(() => void) | null>(null)
+  const gestureProgress = useRef<{
+    reportedAt?: { top: number; left: number }
+  } | null>(null)
   const drawingInputs = useContext(DrawingInputContext)
   const drawingInputsRef = useRef(drawingInputs)
   drawingInputsRef.current = drawingInputs
@@ -1073,8 +1075,16 @@ export const PdfDocumentViewer = forwardRef<
             },
             onGestureStateChange: (activeNow) => {
               gestureActiveRef.current = activeNow
+              if (activeNow) {
+                gestureScales.current.clear()
+                gestureProgress.current = null
+              }
               // 手势结束（含回弹/取消）后只读一次稳定锚点上报。
               if (!activeNow) {
+                const next = pendingScale.current
+                pendingScale.current = undefined
+                if (next !== undefined) applyControlledScale(next)
+                gestureProgress.current = {}
                 // 用户已交互：恢复态不再挡住这次稳定上报。
                 restoredPosition.current = null
                 flushProgressRef.current?.()
@@ -1152,11 +1162,7 @@ export const PdfDocumentViewer = forwardRef<
       // （含排版恢复后的适宽重算，否则夹取上限会落在旧比例上）。
       const pinching = pinchZoomRef.current?.isActive() ?? false
       if (pinching) {
-        const gesture = gestureScaleRef.current
-        gestureScaleRef.current = {
-          prop: gesture?.prop ?? scalePropRef.current,
-          sent: event.scale
-        }
+        gestureScales.current.add(event.scale)
       } else baselineScaleRef.current = event.scale
       const stable = lastStablePosition.current
       if (!pinching && !isRestoringLayout() && stable)
@@ -1286,8 +1292,10 @@ export const PdfDocumentViewer = forwardRef<
     restoredPosition.current = null
     lastStablePosition.current = null
     restoredTextPosition.current = null
+    pendingScale.current = undefined
     pinchZoomRef.current?.reset()
-    gestureScaleRef.current = null
+    gestureProgress.current = null
+    gestureScales.current.clear()
     baselineScaleRef.current = scale ?? defaultScale
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation cancelled', 'AbortError')
@@ -1386,30 +1394,28 @@ export const PdfDocumentViewer = forwardRef<
     }
   }, [])
 
-  // 受控 scale。
-  useEffect(() => {
+  function applyControlledScale(next: number) {
     const viewer = viewerRef.current
-    if (!viewer || scale === undefined) return
-    const gesture = gestureScaleRef.current
-    if (gesture) {
-      // 手势进行中由控制器写倍率，宿主回写一律不覆盖。
-      if (pinchZoomRef.current?.isActive()) return
-      // 延迟回传：最终倍率或起手前的旧值，都不是新的外部修改。
-      if (
-        Math.abs(scale - gesture.sent) <= 0.001 ||
-        (gesture.prop !== undefined && Math.abs(scale - gesture.prop) <= 0.001)
-      )
-        return
-      // 真实外部修改：先结算手势，再把新值作为 1× 基准。
-      gestureScaleRef.current = null
-      pinchZoomRef.current?.settle()
-      baselineScaleRef.current = scale
+    if (!viewer) return
+    baselineScaleRef.current = next
+    if (!isRestoringLayout()) cancelLayoutRestore()
+    if (Math.abs(viewer.currentScale - next) > 0.001) viewer.currentScale = next
+    pinchZoomRef.current?.syncTouchAction()
+  }
+
+  // React may render geometry several times for one gesture. Only new props
+  // are inputs; geometry changes must never replay the last command.
+  useEffect(() => {
+    const explicit = props.scaleRevision !== scaleRevision.current
+    scaleRevision.current = props.scaleRevision
+    if (scale === undefined) {
+      pendingScale.current = undefined
+      return
     }
-    if (Math.abs(viewer.currentScale - scale) > 0.001) {
-      if (!isRestoringLayout()) cancelLayoutRestore()
-      viewer.currentScale = scale
-    }
-  }, [scale, geometryVersion, cancelLayoutRestore, isRestoringLayout])
+    if (!explicit && gestureScales.current.has(scale)) return
+    if (gestureActiveRef.current) pendingScale.current = scale
+    else applyControlledScale(scale)
+  }, [scale, props.scaleRevision])
 
   // 受控页码。
   useEffect(() => {
@@ -2112,6 +2118,14 @@ export const PdfDocumentViewer = forwardRef<
       restoreAnchorRef.current()
       if (restoredPosition.current && !restoredPosition.current.publishProgress)
         return
+      const session = gestureProgress.current
+      if (session && container) {
+        const { scrollTop: top, scrollLeft: left } = container
+        if (session.reportedAt?.top === top && session.reportedAt.left === left)
+          return
+        if (session.reportedAt) gestureProgress.current = null
+        else session.reportedAt = { top, left }
+      }
       onTextAnchorChange?.(captureTextAnchor())
       progressOptions.current.onReadingPositionChange?.(
         captureReadingPosition()
@@ -2120,6 +2134,7 @@ export const PdfDocumentViewer = forwardRef<
     const container = containerRef.current
     const releaseRestore = () => {
       restoredPosition.current = null
+      gestureProgress.current = null
     }
     const inputEvents = ['pointerdown', 'wheel', 'keydown'] as const
     for (const event of inputEvents)

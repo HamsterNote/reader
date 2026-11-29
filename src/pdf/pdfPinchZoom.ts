@@ -112,8 +112,7 @@ function touchById(
 
 export type PdfPinchZoomController = {
   readonly isActive: () => boolean
-  /** 结束当前手势但保留已写入的倍率/位置（真实外部比例修改前调用）。 */
-  readonly settle: () => void
+  readonly syncTouchAction: () => void
   readonly cancel: () => void
   readonly reset: () => void
   readonly dispose: () => void
@@ -143,10 +142,7 @@ export function createPdfPinchZoom(
   const reducedMotion = () => options.reducedMotion?.() ?? false
   const enabled = () => options.isEnabled?.() ?? true
   const panEnabled = () => options.isPanEnabled?.() ?? true
-  const readerRoot = () =>
-    container.closest('.hamster-reader') ??
-    container.ownerDocument.body ??
-    container
+  const readerRoot = () => container.closest('.hamster-reader') ?? container
 
   const setActive = (next: boolean) => {
     if (active === next) return
@@ -155,6 +151,7 @@ export function createPdfPinchZoom(
   }
 
   const setTransform = (x: number, y: number) => {
+    overscroll = { x, y }
     content.style.transform = x || y ? `translate3d(${x}px, ${y}px, 0)` : ''
   }
 
@@ -184,15 +181,13 @@ export function createPdfPinchZoom(
     const max = maxScroll()
     const scale = viewer()?.currentScale ?? 0
     const zoomed = scale > baseline() * 1.001
-    overscroll = {
-      x: zoomed && max.left > 0.5 ? -dampedOverscroll(excessLeft) : 0,
-      y: zoomed && max.top > 0.5 ? -dampedOverscroll(excessTop) : 0
-    }
-    setTransform(overscroll.x, overscroll.y)
+    setTransform(
+      zoomed && max.left > 0.5 ? -dampedOverscroll(excessLeft) : 0,
+      zoomed && max.top > 0.5 ? -dampedOverscroll(excessTop) : 0
+    )
   }
 
   const clearOverscroll = () => {
-    overscroll = { x: 0, y: 0 }
     setTransform(0, 0)
   }
 
@@ -226,12 +221,12 @@ export function createPdfPinchZoom(
         reboundOffset(from.x, elapsed, PDF_PINCH_REBOUND_MS),
         reboundOffset(from.y, elapsed, PDF_PINCH_REBOUND_MS)
       )
-      if (elapsed < PDF_PINCH_REBOUND_MS) {
+      // Finish when the remaining translation is below a rendered subpixel.
+      if (Math.max(Math.abs(overscroll.x), Math.abs(overscroll.y)) >= 1 / 64) {
         reboundFrame = requestAnimationFrame(step)
       } else {
         reboundFrame = 0
         // 回弹期间 overscroll 仍代表实际位移，结束时归零。
-        overscroll = { x: 0, y: 0 }
         setTransform(0, 0)
         endGestureIfIdle()
       }
@@ -409,7 +404,7 @@ export function createPdfPinchZoom(
     endGestureIfIdle()
   }
 
-  const finishPinch = (cancelled: boolean, land = true) => {
+  const finishPinch = (cancelled: boolean) => {
     const state = pinch
     if (!state) return
     if (!cancelled) flushPinchFrame()
@@ -427,7 +422,7 @@ export function createPdfPinchZoom(
       container.scrollLeft = clamp(state.startScroll.x, 0, max.left)
       container.scrollTop = clamp(state.startScroll.y, 0, max.top)
       clearOverscroll()
-    } else if (land && isAtBaseline(state.targetScale, state.baseline)) {
+    } else if (isAtBaseline(state.targetScale, state.baseline)) {
       landBaseline(state)
     }
     syncTouchAction()
@@ -496,7 +491,7 @@ export function createPdfPinchZoom(
   // 只能按触点自身目标判断归属：targetTouches 是按事件 target 拆分的，
   // 两指落在同一容器内不同子元素时会各看到 1 个，无法配对。
   const containerTouches = (event: TouchEvent) =>
-    Array.from(event.touches).filter((touch) => insideContainer(touch))
+    Array.from(event.touches).filter((touch) => ownedIds.has(touch.identifier))
 
   const ownChangedTouches = (event: TouchEvent) => {
     for (let index = 0; index < event.changedTouches.length; index++) {
@@ -513,6 +508,13 @@ export function createPdfPinchZoom(
   }
 
   const onTouchStart = (event: TouchEvent) => {
+    // A replaced page can take its terminal event off-DOM. Reconcile with
+    // live contacts before adding the new ones, including recycled IDs.
+    const started = Array.from(event.changedTouches)
+    for (const id of ownedIds)
+      if (!touchById(event.touches, id) || touchById(started, id))
+        ownedIds.delete(id)
+    if (!ownedIds.size) consumed = false
     ownChangedTouches(event)
     const targets = containerTouches(event)
     if (consumed) {
@@ -613,14 +615,7 @@ export function createPdfPinchZoom(
 
   return {
     isActive: () => active,
-    settle: () => {
-      if (pinch) finishPinch(false, false)
-      if (pan) {
-        const moved = pan.moved
-        pan = null
-        if (moved) settleOverscroll()
-      }
-    },
+    syncTouchAction,
     cancel: () => {
       cancelPinchFrame()
       if (pinch) finishPinch(true)
@@ -635,8 +630,7 @@ export function createPdfPinchZoom(
       cancelPinchFrame()
       pinch = null
       pan = null
-      ownedIds.clear()
-      consumed = false
+      consumed = ownedIds.size > 0
       clickSuppressUntil = 0
       setActive(false)
       stopRebound()
