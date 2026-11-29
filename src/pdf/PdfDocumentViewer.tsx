@@ -35,7 +35,10 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { EventBus, PDFLinkService, PDFViewer } from './pdfViewerLib'
-import { CroppedPdfViewer } from './CroppedPdfViewer'
+import {
+  CroppedPdfViewer,
+  isTopAlignedXyzDestination
+} from './CroppedPdfViewer'
 import { groupHiddenPages, normalizeHiddenPageNumbers } from './hiddenPages'
 import { PdfHiddenPageGroupControls } from './PdfHiddenPageGroupControls'
 import { PdfHiddenPageRestoreModal } from './PdfHiddenPageRestoreModal'
@@ -266,7 +269,10 @@ export type PdfDocumentViewerRef = {
 
 type TextLayerRenderedEvent = {
   readonly pageNumber: number
-  readonly source: { readonly div: HTMLElement }
+  readonly source: {
+    readonly div: HTMLElement
+    readonly textLayer?: { readonly div: HTMLElement }
+  }
 }
 
 let highlightIdCounter = 0
@@ -943,19 +949,6 @@ export const PdfDocumentViewer = forwardRef<
     if (workerSrc) configurePdfJsWorker(workerSrc)
     const eventBus = new EventBus()
     const linkService = new PDFLinkService({ eventBus })
-    // Only link jumps opt into the top-inset compensation. PDF.js zoom also
-    // emits top-aligned XYZ destinations, so the destination alone is not
-    // enough to distinguish them.
-    let linkNavigationDepth = 0
-    const goToDestination = linkService.goToDestination.bind(linkService)
-    linkService.goToDestination = async (destination) => {
-      linkNavigationDepth++
-      try {
-        return await goToDestination(destination)
-      } finally {
-        linkNavigationDepth--
-      }
-    }
     const viewer = new CroppedPdfViewer(
       {
         container,
@@ -974,11 +967,62 @@ export const PdfDocumentViewer = forwardRef<
         topInset: () =>
           progressOptions.current.readingInsets?.top ??
           progressOptions.current.viewportTopInset ??
-          0,
-        isLinkNavigation: () => linkNavigationDepth > 0
+          0
       }
     )
     linkService.setViewer(viewer)
+    // Resolve the destination first, then hand only the final synchronous
+    // scroll to the viewer. PDF.js zoom also emits top-aligned XYZ
+    // destinations, so a flag spanning the awaits would misclassify it.
+    const goToDestination = linkService.goToDestination.bind(linkService)
+    linkService.goToDestination = async (destination) => {
+      const pdfDocument = linkService.pdfDocument as PDFDocumentProxy | null
+      if (!pdfDocument) return goToDestination(destination)
+      const namedDest = typeof destination === 'string' ? destination : null
+      const explicitDest = namedDest
+        ? await pdfDocument.getDestination(namedDest)
+        : await destination
+      if (!isTopAlignedXyzDestination(explicitDest)) {
+        return goToDestination(destination)
+      }
+      const destRef = explicitDest[0] as
+        | { num: number; gen: number }
+        | number
+        | null
+        | undefined
+      let pageNumber: number | undefined
+      if (destRef && typeof destRef === 'object') {
+        pageNumber = pdfDocument.cachedPageNumber(destRef) ?? undefined
+        if (!pageNumber) {
+          try {
+            pageNumber = (await pdfDocument.getPageIndex(destRef)) + 1
+          } catch {
+            return goToDestination(destination)
+          }
+        }
+      } else if (typeof destRef === 'number' && Number.isInteger(destRef)) {
+        pageNumber = destRef + 1
+      }
+      if (!pageNumber || pageNumber < 1 || pageNumber > pdfDocument.numPages) {
+        return goToDestination(destination)
+      }
+      const targetPage = pageNumber
+      if (linkService.pdfHistory) {
+        linkService.pdfHistory.pushCurrentPosition()
+        linkService.pdfHistory.push({ namedDest, explicitDest, pageNumber })
+      }
+      viewer.scrollLinkDestination({
+        pageNumber: targetPage,
+        destArray: explicitDest,
+        ignoreDestinationZoom: linkService._ignoreDestinationZoom
+      })
+      const focusTextLayer = (event: TextLayerRenderedEvent) => {
+        if (event.pageNumber !== targetPage) return
+        eventBus.off('textlayerrendered', focusTextLayer)
+        event.source.textLayer?.div.focus()
+      }
+      eventBus.on('textlayerrendered', focusTextLayer)
+    }
     viewerRef.current = viewer
     eventBusRef.current = eventBus
     linkServiceRef.current = linkService

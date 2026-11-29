@@ -263,6 +263,114 @@ try {
     afterZoom
   })
 
+  // A named link may still be resolving while PDF.js zooms. The pending
+  // window is not a link navigation; only the final synchronous scroll is.
+  await page.evaluate(() => {
+    window.pdfNavigationViewer.currentScale = 1
+  })
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host?.querySelectorAll('.page')[2]
+    return !!sheet && Math.abs(sheet.getBoundingClientRect().height - 2400) < 2
+  })
+  await page.evaluate(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host.querySelectorAll('.page')[2]
+    host.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))
+    host.scrollTop +=
+      sheet.getBoundingClientRect().top - host.getBoundingClientRect().top
+    host.scrollTop += sheet.getBoundingClientRect().height / 2
+  })
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+  )
+  const beforePendingLinkZoom = await measureGeneratedZoom()
+  await page.evaluate(() => {
+    const linkService = window.pdfNavigationViewer.linkService
+    const pdfDocument = linkService.pdfDocument
+    const originalGetDestination = pdfDocument.getDestination.bind(pdfDocument)
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    window.pdfNamedLinkGate = {
+      started: false,
+      release
+    }
+    pdfDocument.getDestination = async (name) => {
+      if (name !== 'ham400-gated') return originalGetDestination(name)
+      window.pdfNamedLinkGate.started = true
+      await gate
+      return [3, { name: 'XYZ' }, 0, 1762, null]
+    }
+    window.pdfNamedLinkPending = linkService
+      .goToDestination('ham400-gated')
+      .catch((error) => {
+        window.pdfNamedLinkGate.error = String(error)
+      })
+  })
+  await page.waitForFunction(() => window.pdfNamedLinkGate.started)
+  await page.evaluate(() => {
+    window.pdfNavigationViewer.currentScale = 1.25
+  })
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host?.querySelectorAll('.page')[2]
+    return !!sheet && Math.abs(sheet.getBoundingClientRect().height - 3000) < 2
+  })
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+  )
+  const duringPendingLinkZoom = await measureGeneratedZoom()
+  assert(
+    Math.abs(duringPendingLinkZoom.pdfY - beforePendingLinkZoom.pdfY) <= 2,
+    `zoom during pending link resolution must preserve the PDF y: ${JSON.stringify({ beforePendingLinkZoom, duringPendingLinkZoom })}`
+  )
+  // Read in the same evaluate that releases the link: Reader reconciles its
+  // reading position after a scripted scale change and can move the viewport
+  // again, so the link's own landing has to be observed synchronously.
+  const afterPendingLink = await page.evaluate(async () => {
+    window.pdfNamedLinkGate.release()
+    await window.pdfNamedLinkPending
+    if (window.pdfNamedLinkGate.error) {
+      return { error: window.pdfNamedLinkGate.error }
+    }
+    const host = document.querySelector('.hamster-reader__pdf-viewer-container')
+    const sheet = host.querySelectorAll('.page')[3]
+    const span = [...sheet.querySelectorAll('.textLayer span')].find((item) =>
+      item.textContent.includes('PAGE 4 LINE 000')
+    )
+    if (!span) return { error: 'page 4 title missing' }
+    const range = document.createRange()
+    range.selectNodeContents(span)
+    return {
+      hostTop: host.getBoundingClientRect().top,
+      titleTop: range.getBoundingClientRect().top,
+      scrollTop: host.scrollTop
+    }
+  })
+  assert(
+    !afterPendingLink.error,
+    `pending named link must settle without error: ${afterPendingLink.error}`
+  )
+  assert(
+    afterPendingLink.titleTop - afterPendingLink.hostTop >= 64 &&
+      afterPendingLink.titleTop - afterPendingLink.hostTop <= 80,
+    `pending named link must land below the top inset: ${JSON.stringify(afterPendingLink)}`
+  )
+  report.checks.push({
+    name: 'zoom during pending named link resolution keeps both behaviors',
+    beforePendingLinkZoom,
+    duringPendingLinkZoom,
+    afterPendingLink
+  })
+
   if (outlineBytes) {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await page.goto(

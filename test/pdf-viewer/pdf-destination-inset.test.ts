@@ -12,7 +12,7 @@ type TestDestination = Destination & {
 function fixture(
   topInset: number | (() => number),
   landing: number,
-  { scrollHeight = 1000, clientHeight = 400, linkNavigation = true } = {}
+  { scrollHeight = 1000, clientHeight = 400 } = {}
 ) {
   const container = document.createElement('div')
   let scrollTop = 0
@@ -36,8 +36,7 @@ function fixture(
     {
       crop: () => undefined,
       pages: () => [1, 2],
-      topInset: typeof topInset === 'function' ? topInset : () => topInset,
-      isLinkNavigation: () => linkNavigation
+      topInset: typeof topInset === 'function' ? topInset : () => topInset
     }
   )
   const calls: TestDestination[] = []
@@ -69,23 +68,24 @@ const xyz = (y: number | null = 600, zoom: number | null = 0) =>
 afterEach(() => vi.restoreAllMocks())
 
 describe('explicit PDF destination top inset', () => {
-  it('deducts a non-zero inset once for a top-aligned XYZ destination from a link', () => {
+  it('deducts a non-zero inset once for a top-aligned XYZ link destination', () => {
     const { container, viewer } = fixture(65, 100)
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(35)
   })
 
   it('does not deduct zoom or alignTop destinations without a link source', () => {
-    const { container, viewer } = fixture(65, 100, {
-      linkNavigation: false
-    })
+    const { container, viewer } = fixture(65, 100)
     viewer.scrollPageIntoView({ ...xyz(), allowNegativeOffset: true })
     expect(container.scrollTop).toBe(100)
   })
 
   it('does not deduct twice when a destination zoom re-enters navigation', () => {
     const { container, viewer, calls } = fixture(65, 100)
-    viewer.scrollPageIntoView({ ...xyz(), reenter: true } as TestDestination)
+    viewer.scrollLinkDestination({
+      ...xyz(),
+      reenter: true
+    } as TestDestination)
     expect(calls).toHaveLength(2)
     expect(calls[0]!.afterInner).toBe(150)
     expect(container.scrollTop).toBe(35)
@@ -93,23 +93,23 @@ describe('explicit PDF destination top inset', () => {
 
   it('leaves scroll position unchanged when there is no top inset', () => {
     const { container, viewer } = fixture(0, 100)
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(100)
   })
 
   it('reads the inset dynamically for every destination', () => {
     let inset = 0
     const { container, viewer } = fixture(() => inset, 100)
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(100)
     inset = 40
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(60)
   })
 
   it('clamps the first page at the document start', () => {
     const { container, viewer } = fixture(65, 20)
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(0)
   })
 
@@ -118,7 +118,7 @@ describe('explicit PDF destination top inset', () => {
       scrollHeight: 1000,
       clientHeight: 400
     })
-    viewer.scrollPageIntoView(xyz())
+    viewer.scrollLinkDestination(xyz())
     expect(container.scrollTop).toBe(600)
   })
 
@@ -130,7 +130,7 @@ describe('explicit PDF destination top inset', () => {
     ['both-axis centered destination', { center: 'both' }]
   ])('skips %s', (_name, override) => {
     const { container, viewer } = fixture(65, 100)
-    viewer.scrollPageIntoView({
+    viewer.scrollLinkDestination({
       pageNumber: 2,
       ...override
     } as Destination)

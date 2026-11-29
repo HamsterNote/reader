@@ -18,18 +18,22 @@ type CropLayout = {
   crop: () => ReaderPageEdgeCrop | undefined
   pages: () => readonly number[]
   topInset?: () => number
-  isLinkNavigation?: () => boolean
+}
+
+export function isTopAlignedXyzDestination(dest: unknown): dest is unknown[] {
+  return (
+    Array.isArray(dest) &&
+    (dest[1] as { name?: string } | undefined)?.name === 'XYZ' &&
+    typeof dest[3] === 'number' &&
+    (dest[4] == null || dest[4] === 0)
+  )
 }
 
 function isTopAlignedExplicitDestination(
   options: Parameters<PDFViewer['scrollPageIntoView']>[0]
 ) {
-  const dest = options.destArray
   return (
-    Array.isArray(dest) &&
-    (dest[1] as { name?: string } | undefined)?.name === 'XYZ' &&
-    typeof dest[3] === 'number' &&
-    (dest[4] == null || dest[4] === 0) &&
+    isTopAlignedXyzDestination(options.destArray) &&
     options.center !== 'vertical' &&
     options.center !== 'both'
   )
@@ -173,6 +177,19 @@ export class CroppedPdfViewer extends PDFViewer {
     this.alignCroppedPage(this.currentPageNumber)
   }
 
+  scrollLinkDestination(
+    options: Parameters<PDFViewer['scrollPageIntoView']>[0]
+  ) {
+    // The link service resolves the target before this call. Keep the source
+    // flag inside this synchronous scroll only, so zoom cannot observe it.
+    this.linkDestinationActive = true
+    try {
+      this.scrollPageIntoView(options)
+    } finally {
+      this.linkDestinationActive = false
+    }
+  }
+
   override scrollPageIntoView(
     options: Parameters<PDFViewer['scrollPageIntoView']>[0]
   ) {
@@ -191,7 +208,7 @@ export class CroppedPdfViewer extends PDFViewer {
       const topInset = this.cropLayout?.topInset?.() ?? 0
       if (
         topInset > 0 &&
-        this.cropLayout?.isLinkNavigation?.() &&
+        this.linkDestinationActive &&
         isTopAlignedExplicitDestination(options)
       ) {
         const container = this.container
@@ -206,4 +223,5 @@ export class CroppedPdfViewer extends PDFViewer {
   }
 
   private destinationScrollDepth = 0
+  private linkDestinationActive = false
 }
