@@ -293,6 +293,8 @@ function ignoreControllerDataChange() {}
 
 /** 滚动停稳多久后上报阅读位置（scrollend 可用时提前上报）。 */
 const PDF_SCROLL_SETTLE_MS = 120
+const SCALE_ECHO_CAPACITY = 128
+const SCALE_ECHO_TTL_MS = 3000
 
 // 官方类型声明只接受 PDFDocumentProxy，运行时 setDocument(null) 是清空文档的
 // 公开路径（pdf.js viewer.js 内部判空）。
@@ -404,8 +406,8 @@ export const PdfDocumentViewer = forwardRef<
   const pinchZoomRef = useRef<PdfPinchZoomController | null>(null)
   // 1× 基准比例：文档/视口/裁切下的常规比例，或宿主显式缩放值。
   const baselineScaleRef = useRef(scale ?? defaultScale)
-  // 手势写入的倍率：记录本手势实际发出的值，用于区分宿主延迟回传。
-  const gestureScales = useRef(new Set<number>())
+  // 宿主回传可能跨手势到达；只匹配当前文档近期发出的倍率。
+  const scaleEchoes = useRef<{ scale: number; expiresAt: number }[]>([])
   const pendingScale = useRef<number | undefined>(undefined)
   const scaleRevision = useRef(props.scaleRevision)
   // 手势（含回弹）进行中：阅读进度停稳门控据此暂停采样。
@@ -1075,10 +1077,7 @@ export const PdfDocumentViewer = forwardRef<
             },
             onGestureStateChange: (activeNow) => {
               gestureActiveRef.current = activeNow
-              if (activeNow) {
-                gestureScales.current.clear()
-                gestureProgress.current = null
-              }
+              if (activeNow) gestureProgress.current = null
               // 手势结束（含回弹/取消）后只读一次稳定锚点上报。
               if (!activeNow) {
                 const next = pendingScale.current
@@ -1161,9 +1160,15 @@ export const PdfDocumentViewer = forwardRef<
       // 手势期间的倍率由自研控制器管理，1× 基准只由非手势变化更新
       // （含排版恢复后的适宽重算，否则夹取上限会落在旧比例上）。
       const pinching = pinchZoomRef.current?.isActive() ?? false
-      if (pinching) {
-        gestureScales.current.add(event.scale)
-      } else baselineScaleRef.current = event.scale
+      if (!pinching) baselineScaleRef.current = event.scale
+      else if (callbacksRef.current.onScaleChange) {
+        const history = scaleEchoes.current
+        if (history.length === SCALE_ECHO_CAPACITY) history.shift()
+        history.push({
+          scale: event.scale,
+          expiresAt: performance.now() + SCALE_ECHO_TTL_MS
+        })
+      }
       const stable = lastStablePosition.current
       if (!pinching && !isRestoringLayout() && stable)
         restoredPosition.current ??= { anchor: stable, publishProgress: false }
@@ -1295,7 +1300,7 @@ export const PdfDocumentViewer = forwardRef<
     pendingScale.current = undefined
     pinchZoomRef.current?.reset()
     gestureProgress.current = null
-    gestureScales.current.clear()
+    scaleEchoes.current.length = 0
     baselineScaleRef.current = scale ?? defaultScale
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation cancelled', 'AbortError')
@@ -1412,7 +1417,14 @@ export const PdfDocumentViewer = forwardRef<
       pendingScale.current = undefined
       return
     }
-    if (!explicit && gestureScales.current.has(scale)) return
+    const now = performance.now()
+    if (
+      !explicit &&
+      scaleEchoes.current.some(
+        (echo) => echo.scale === scale && now < echo.expiresAt
+      )
+    )
+      return
     if (gestureActiveRef.current) pendingScale.current = scale
     else applyControlledScale(scale)
   }, [scale, props.scaleRevision])

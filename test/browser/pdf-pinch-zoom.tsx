@@ -207,7 +207,7 @@ function Harness() {
   const [tool, setTool] = useState<ReaderPageTool>('text-selection')
   const [data, setData] = useState<ReaderData>({})
   const [scale, setScale] = useState<number | undefined>(undefined)
-  const [revision, setRevision] = useState(0)
+  const [revision, setRevision] = useState<number>()
   const hostClaim = useRef<(() => void) | null>(null)
   const scaleRef = useRef<number | null>(null)
   // 宿主必须提供稳定的 engineSource 身份，否则 PdfDocumentViewer 每次
@@ -235,7 +235,7 @@ function Harness() {
   control.setTool = (value) => setTool(value)
   control.setScale = (value, explicit) => {
     setScale(value ?? undefined)
-    if (explicit) setRevision((previous) => previous + 1)
+    if (explicit) setRevision((previous = 0) => previous + 1)
   }
   control.echoScale = () => {
     if (scaleRef.current !== null) setScale(scaleRef.current)

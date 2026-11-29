@@ -1094,6 +1094,58 @@ try {
     })
   }
 
+  // C12: delayed numeric feedback from a preceding pinch, without a revision.
+  {
+    await hardReset(3, '?viewer')
+    const setScale = (value) =>
+      page.evaluate((v) => window.pdfPinchHarness.setScale(v), value)
+    await setScale(1)
+    await frame()
+    const center = { x: 190, y: 260 }
+    await gesture(pairs(center, 80), pairs(center, 160), 5)
+    await finish()
+    const firstScale = (await metrics()).scale
+    const firstEcho = await page.evaluate(() =>
+      window.pdfPinchHarness.scaleEchoes().at(-1)
+    )
+    near(firstEcho, 2, 0.001, 'C12 first pinch published 2x')
+    await gesture(pairs(center, 80), pairs(center, 104), 4)
+    const secondScale = (await metrics()).scale
+    assert(secondScale > firstScale + 0.1, 'C12 second pinch changes scale')
+    await setScale(firstEcho)
+    await frame()
+    const held = (await metrics()).scale
+    await finish()
+    await wait(200)
+    const released = (await metrics()).scale
+    const acrossPinches = { firstEcho, firstScale, secondScale, held, released }
+    console.log('C12 across pinches', JSON.stringify(acrossPinches))
+    near(held, secondScale, 0.01, 'C12 previous pinch echo during hold')
+    near(released, secondScale, 0.01, 'C12 previous pinch echo after release')
+
+    // Deliver a different prop so the expired value below is a fresh update.
+    const latest = await page.evaluate(() =>
+      window.pdfPinchHarness.scaleEchoes().at(-1)
+    )
+    await setScale(latest)
+    await frame()
+    await wait(3100)
+    await setScale(firstEcho)
+    await frame()
+    const afterExpiry = (await metrics()).scale
+    near(
+      afterExpiry,
+      firstScale,
+      0.01,
+      'C12 expired echo is an external command'
+    )
+    report.cases.push({
+      case: 'C12 across pinches',
+      ...acrossPinches,
+      afterExpiry
+    })
+  }
+
   // ---- C13 进度门控：暂停 / 结束 / 取消 / 跨页 ----
   {
     const start = await hardReset(3, '?viewer')
