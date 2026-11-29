@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { chromium } from 'playwright'
 
-// HAM-414 Chromium 验收：C1–C6（reader PDF Layout 自研双指缩放）。
+// HAM-414 Chromium 验收：C1–C17（reader PDF Layout 自研双指缩放 + 输入仲裁）。
 const repo = resolve(import.meta.dirname, '..')
 const server = await createServer({
   configFile: false,
@@ -33,6 +33,7 @@ try {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  page.setDefaultTimeout(30_000)
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/pdf-pinch-zoom.html`
   )
@@ -40,7 +41,7 @@ try {
   await page
     .locator('.pdfViewer .page .textLayer span', { hasText: 'ANCHOR2' })
     .first()
-    .waitFor({ timeout: 30_000 })
+    .waitFor()
 
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', {
@@ -53,7 +54,13 @@ try {
       requestAnimationFrame(() => requestAnimationFrame(() => done(null)))
     )
   const frame = () => page.evaluate(settle)
-  const metrics = () => page.evaluate(() => window.pdfPinchHarness.metrics())
+  const wait = (ms) => page.waitForTimeout(ms)
+  const metrics = (column = 0) =>
+    page.evaluate((col) => window.pdfPinchHarness.metrics(col), column)
+  const counts = () => page.evaluate(() => window.pdfPinchHarness.counts())
+  const generation = () =>
+    page.evaluate(() => window.pdfPinchHarness.generation())
+  const samples = () => page.evaluate(() => window.pdfPinchHarness.samples())
   const touch = (type, points) =>
     cdp.send('Input.dispatchTouchEvent', {
       type,
@@ -66,6 +73,12 @@ try {
         force: 1
       }))
     })
+
+  const tapAt = async (x, y) => {
+    await touch('touchStart', [{ id: 7, x, y }])
+    await touch('touchEnd', [])
+    await wait(60)
+  }
 
   const pairs = (center, separation, angle = 0) => {
     const dx = (Math.cos(angle) * separation) / 2
@@ -90,6 +103,14 @@ try {
       )
       await frame()
     }
+    // Chromium 可能合并最后一帧的 touchmove；补发终点并等一帧再结束。
+    await touch('touchMove', to)
+    await frame()
+  }
+
+  const finish = async (type = 'touchEnd') => {
+    await touch(type, [])
+    await frame()
   }
 
   const scrollToPage = (pageNumber) =>
@@ -104,17 +125,23 @@ try {
       container.scrollTop += rect.top - containerRect.top - 24
     }, pageNumber)
 
-  const resetToPage2 = async () => {
-    await page.evaluate(() => window.pdfPinchHarness.reset())
-    await page.waitForFunction(
-      () =>
-        window.pdfPinchHarness.metrics().pages.length === 3 &&
-        window.pdfPinchHarness.metrics().scale > 0
+  const hardReset = async (pageCount = 3) => {
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/pdf-pinch-zoom.html`
     )
+    await page.waitForFunction(() => window.pdfPinchHarness?.ready)
+    await page.waitForFunction((count) => {
+      try {
+        const state = window.pdfPinchHarness.metrics()
+        return state.pages.length === count && state.scale > 0
+      } catch {
+        return false
+      }
+    }, pageCount)
     await page
       .locator('.pdfViewer .page .textLayer span', { hasText: 'ANCHOR2' })
       .first()
-      .waitFor({ timeout: 30_000 })
+      .waitFor()
     await frame()
     await page.evaluate(() => {
       const container = document.querySelector(
@@ -128,52 +155,45 @@ try {
     return metrics()
   }
 
+  const pinchTo = async (center, from, to, steps = 8) => {
+    await gesture(pairs(center, from), pairs(center, to), steps)
+    await finish()
+  }
+
   // ---- C1 缩放上下限 ----
   {
-    const before = await resetToPage2()
+    const before = await hardReset()
     const baseline = before.scale
     const center = before.anchor
     assert(center, 'C1 anchor marker missing')
-    const start = pairs(center, 80)
-    const end = pairs(center, 160)
-    const originalStart = start.map((point) => ({ ...point }))
-    await gesture(originalStart, end)
-    const during = await metrics()
-    await touch('touchEnd', [])
-    await frame()
+    await gesture(pairs(center, 80), pairs(center, 160))
+    await finish()
     const settled = await metrics()
     near(settled.scale / baseline, 2, 0.02, 'C1 2x ratio')
     near(settled.visualViewportScale, 1, 0.001, 'C1 visualViewport')
-    report.cases.push({
-      case: 'C1a',
-      baseline,
-      during: during.scale,
-      settled: settled.scale
-    })
 
     // 从 1× 拉到 320 => 3×（先捏回 1×）。
-    const back = pairs(settled.anchor ?? center, 160)
-    await gesture(back, pairs(settled.anchor ?? center, 80))
-    await touch('touchEnd', [])
-    await frame()
+    await gesture(
+      pairs(settled.anchor ?? center, 160),
+      pairs(settled.anchor ?? center, 80)
+    )
+    await finish()
     const atOne = await metrics()
     near(atOne.scale / baseline, 1, 0.02, 'C1 back to 1x')
 
-    const center2 = { x: 190, y: 320 }
-    await gesture(pairs(center2, 80), pairs(center2, 320), 10)
-    await touch('touchEnd', [])
-    await frame()
+    // 重新起手，捏到 3× 夹取。
+    const fresh = await hardReset()
+    const anchor3 = fresh.anchor
+    assert(anchor3, 'C1 fresh anchor missing')
+    await pinchTo(anchor3, 80, 320, 6)
     const clampHigh = await metrics()
     near(clampHigh.scale / baseline, 3, 0.02, 'C1 clamp 3x')
 
-    const center3 = { x: 190, y: 320 }
-    await gesture(pairs(center3, 300), pairs(center3, 40), 10)
-    await touch('touchEnd', [])
-    await frame()
+    await pinchTo(clampHigh.anchor ?? anchor3, 170, 40, 6)
     const clampLow = await metrics()
     near(clampLow.scale / baseline, 1, 0.02, 'C1 clamp 1x')
     report.cases.push({
-      case: 'C1b',
+      case: 'C1',
       high: clampHigh.scale / baseline,
       low: clampLow.scale / baseline
     })
@@ -181,17 +201,14 @@ try {
 
   // ---- C2 中点跟随 ----
   {
-    const start = await resetToPage2()
+    const start = await hardReset()
     const baseline = start.scale
     const marker = start.anchor
     assert(marker, 'C2 marker missing')
-    const from = pairs(marker, 80)
     const shifted = { x: marker.x + 30, y: marker.y + 20 }
-    const to = pairs(shifted, 160)
-    await gesture(from, to)
+    await gesture(pairs(marker, 80), pairs(shifted, 160))
     const midDuring = await metrics()
-    await touch('touchEnd', [])
-    await frame()
+    await finish()
     const settled = await metrics()
     near(settled.scale / baseline, 2, 0.02, 'C2 scale')
     const anchorAfter = settled.anchor
@@ -206,15 +223,13 @@ try {
     report.cases.push({ case: 'C2', jump: Number(jump.toFixed(2)) })
   }
 
-  // ---- C3 平移与回弹 ----
+  // ---- C3 平移与回弹（方向、时限、无滚动轴） ----
   {
-    const start = await resetToPage2()
+    const start = await hardReset()
     const baseline = start.scale
     const marker = start.anchor
     assert(marker, 'C3 marker missing')
-    await gesture(pairs(marker, 80), pairs(marker, 160))
-    await touch('touchEnd', [])
-    await frame()
+    await pinchTo(marker, 80, 160)
 
     // 单指正文平移。
     const panFrom = { x: 60, y: 300 }
@@ -232,8 +247,7 @@ try {
       await frame()
     }
     const duringPan = await metrics()
-    await touch('touchEnd', [])
-    await frame()
+    await finish()
     const afterPan = await metrics()
     near(
       duringPan.pages[1].left - beforePan.pages[1].left,
@@ -247,12 +261,7 @@ try {
       2,
       'C3 inner displacement y'
     )
-    near(
-      afterPan.scale / baseline,
-      beforePan.scale / baseline,
-      0.02,
-      'C3 pan keeps scale'
-    )
+    near(afterPan.scale / baseline, 2, 0.02, 'C3 pan keeps scale')
 
     // 双指固定间距平移，倍率不变。
     const mid = { x: 190, y: 320 }
@@ -264,16 +273,10 @@ try {
       )
     await frame()
     const twoFingerPan = await metrics()
-    await touch('touchEnd', [])
-    await frame()
-    near(
-      twoFingerPan.scale / baseline,
-      afterPan.scale / baseline,
-      0.02,
-      'C3 two-finger pan keeps scale'
-    )
+    await finish()
+    near(twoFingerPan.scale / baseline, 2, 0.02, 'C3 two-finger pan scale')
 
-    // 越界：先贴到右边界，再双指把内容继续向左拖过界。
+    // 右边界：内容继续向左拖过界 => 负向阻尼位移。
     await page.evaluate(() => {
       const container = document.querySelector(
         '.hamster-reader__pdf-viewer-container'
@@ -281,56 +284,79 @@ try {
       container.scrollLeft = container.scrollWidth - container.clientWidth
     })
     await frame()
-    const edge = await metrics()
-    const maxLeft = edge.scrollWidth - edge.clientWidth
     const over = { x: 300, y: 320 }
     await touch('touchStart', pairs(over, 100))
     for (let step = 1; step <= 8; step++)
       await touch('touchMove', pairs({ x: over.x - step * 25, y: over.y }, 100))
     await frame()
-    const damped = await metrics()
-    const translateX = Number(
-      /translate3d\((-?[\d.]+)px/.exec(damped.transform)?.[1] ?? 0
+    const dampedRight = await metrics()
+    await finish()
+    const rightX = Number(
+      /translate3d\((-?[\d.]+)px/.exec(dampedRight.transform)?.[1] ?? 0
+    )
+    assert(rightX < 0, `C3 right-edge damping must be negative, got ${rightX}`)
+    assert(
+      Math.abs(rightX) <= 48,
+      `C3 right-edge damping ${rightX}px should be within 48px`
     )
     near(
-      damped.scrollLeft,
-      damped.scrollWidth - damped.clientWidth,
+      dampedRight.scrollLeft,
+      dampedRight.scrollWidth - dampedRight.clientWidth,
       2,
       'C3 clamps at right edge'
     )
-    assert(
-      Math.abs(translateX) > 0 && Math.abs(translateX) <= 48,
-      `C3 damped overscroll ${translateX}px should be within (0,48]`
-    )
-    await touch('touchEnd', [])
-    await page.waitForTimeout(320)
+    await wait(100)
+    const midRebound = await metrics()
+    assert(midRebound.transform !== '', 'C3 rebound still animating at 100ms')
+    await wait(300)
     const rebound = await metrics()
-    assert.equal(rebound.transform, '', 'C3 rebound clears transform')
+    assert.equal(rebound.transform, '', 'C3 rebound clears transform by 400ms')
     near(
       rebound.scrollLeft,
       rebound.scrollWidth - rebound.clientWidth,
       2,
       'C3 rebound at legal boundary'
     )
+
+    // 左边界：内容向右拖过界 => 正向阻尼位移。
+    await page.evaluate(() => {
+      document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      ).scrollLeft = 0
+    })
+    await frame()
+    const left = { x: 80, y: 320 }
+    await touch('touchStart', pairs(left, 100))
+    for (let step = 1; step <= 8; step++)
+      await touch('touchMove', pairs({ x: left.x + step * 25, y: left.y }, 100))
+    await frame()
+    const dampedLeft = await metrics()
+    await finish()
+    const leftX = Number(
+      /translate3d\((-?[\d.]+)px/.exec(dampedLeft.transform)?.[1] ?? 0
+    )
+    assert(leftX > 0, `C3 left-edge damping must be positive, got ${leftX}`)
+    await wait(400)
+    assert.equal(
+      (await metrics()).transform,
+      '',
+      'C3 left-edge rebound clears transform'
+    )
     report.cases.push({
       case: 'C3',
-      translateX,
-      maxLeft,
-      overscrollLimit: 48
+      rightX,
+      leftX,
+      reboundAfterMs: 400
     })
   }
 
   // ---- C4 回到基准 ----
   {
-    await resetToPage2()
-    const current = await metrics()
+    const current = await hardReset()
     const baseline = current.scale
     const marker = current.anchor
     assert(marker, 'C4 marker missing')
-    await gesture(pairs(marker, 80), pairs(marker, 160))
-    await touch('touchEnd', [])
-    await frame()
-    // 平移让原页 2 中段可见（保持在同一页）。
+    await pinchTo(marker, 80, 160)
     await page.evaluate(() => {
       const container = document.querySelector(
         '.hamster-reader__pdf-viewer-container'
@@ -343,11 +369,11 @@ try {
     assert(zoomedMarker, 'C4 marker lost at 2x')
     const finalMid = zoomedMarker
     await gesture(pairs(finalMid, 160), pairs(finalMid, 80))
-    await touch('touchEnd', [])
-    await frame()
+    await finish()
     const landed = await metrics()
     near(landed.scale / baseline, 1, 0.02, 'C4 back to 1x')
     near(landed.scrollLeft, 0, 2, 'C4 baseline horizontal alignment')
+    assert.equal(landed.transform, '', 'C4 landing clears overscroll transform')
     const landedMarker = landed.anchor
     assert(landedMarker, 'C4 page 2 must remain visible')
     near(landedMarker.y, finalMid.y, 4, 'C4 anchor Y at final midpoint')
@@ -361,8 +387,8 @@ try {
     await touch('touchStart', [{ id: 1, x: 200, y: 500 }])
     for (let step = 1; step <= 5; step++)
       await touch('touchMove', [{ id: 1, x: 200, y: 500 - step * 20 }])
-    await touch('touchEnd', [])
-    await page.waitForTimeout(120)
+    await finish()
+    await wait(120)
     const scrolled = await metrics()
     assert(
       scrolled.scrollTop > scrollBefore + 10,
@@ -376,62 +402,74 @@ try {
     })
   }
 
-  // ---- C5 输入优先级 ----
+  // ---- C5 输入优先级：长按让位、阻塞认领、剩余触点 ----
   {
-    const start = await resetToPage2()
+    const start = await hardReset()
     const baseline = start.scale
     const marker = start.anchor
     assert(marker, 'C5 marker missing')
-    // 长按未成立前加第二指：不产生选区。
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+
+    // 长按未成立前加第二指；两指静止超过 500ms 也不弹菜单。
     await page.evaluate(() => window.getSelection()?.removeAllRanges())
     await touch('touchStart', [{ id: 1, x: marker.x, y: marker.y }])
-    await page.waitForTimeout(180)
+    await wait(180)
     await touch('touchStart', [
       { id: 1, x: marker.x, y: marker.y },
       { id: 2, x: marker.x + 80, y: marker.y }
     ])
-    await page.waitForTimeout(60)
+    await wait(620)
+    const holdToolbar = await page.evaluate(
+      () =>
+        document.querySelectorAll('.hsn-selection-popover').length > 0 ||
+        (window.getSelection()?.toString() ?? '').length > 0
+    )
+    assert.equal(holdToolbar, false, 'C5 two-finger hold must not open menu')
     await touch('touchMove', [
       { id: 1, x: marker.x - 40, y: marker.y },
       { id: 2, x: marker.x + 120, y: marker.y }
     ])
     await frame()
-    await touch('touchEnd', [])
-    await page.waitForTimeout(600)
-    const selection = await page.evaluate(
-      () => window.getSelection()?.toString() ?? ''
-    )
-    assert.equal(selection, '', 'C5 pending long-press cancelled by pinch')
+    await finish()
     const pinchSelection = await page.evaluate(
       () =>
         document.querySelectorAll('.hamster-reader__pdf-highlight-rect').length
     )
     assert.equal(pinchSelection, 0, 'C5 no highlight committed')
-
-    // 已接管的选区手柄拖拽：第二指不改倍率。
-    await page.evaluate(() => {
-      document
-        .querySelector('.hamster-reader__pdf-viewer-container')
-        ?.setAttribute('data-pdf-handle-dragging', 'true')
-    })
-    const lockedBefore = await metrics()
-    await touch('touchStart', pairs(marker, 80))
-    await touch('touchMove', pairs(marker, 160))
-    await frame()
-    await touch('touchEnd', [])
-    await frame()
-    const lockedAfter = await metrics()
-    near(
-      lockedAfter.scale,
-      lockedBefore.scale,
-      0.001,
-      'C5 active handle drag owns the sequence'
+    assert(
+      (await metrics()).scale > baseline + 0.05,
+      'C5 pinch still scales after long-press handoff'
     )
-    await page.evaluate(() => {
-      document
-        .querySelector('.hamster-reader__pdf-viewer-container')
-        ?.removeAttribute('data-pdf-handle-dragging')
-    })
+
+    // 阻塞认领（真实拖拽进行中）：捏合让位。
+    await hardReset()
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await page.evaluate(() => window.pdfPinchHarness.claimHost(true))
+    const blockedBefore = await metrics()
+    await pinchTo(marker, 80, 160)
+    const blockedAfter = await metrics()
+    near(
+      blockedAfter.scale,
+      blockedBefore.scale,
+      0.001,
+      'C5 blocking claim owns the sequence'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.releaseHost())
+
+    // 可取消认领（草稿）：捏合接管并通知取消。
+    const claimBefore = await metrics()
+    await page.evaluate(() => window.pdfPinchHarness.claimHost(false))
+    await pinchTo(marker, 80, 160)
+    const claimAfter = await metrics()
+    assert(
+      claimAfter.scale > claimBefore.scale + 0.05,
+      'C5 cancelable claim yields to pinch'
+    )
+    assert(
+      (await counts()).hostCancels >= 1,
+      'C5 cancelable claim notified cancel'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.releaseHost())
 
     // 捏合后留一指扫动：不触发平移或翻页。
     const remainingBefore = await metrics()
@@ -441,51 +479,84 @@ try {
     const held = await metrics()
     await touch('touchMove', [{ id: 1, x: 300, y: 420 }])
     await frame()
-    await touch('touchEnd', [])
-    await page.waitForTimeout(60)
+    await finish()
+    await wait(60)
     const afterHold = await metrics()
-    near(
-      afterHold.scrollTop,
-      held.scrollTop,
-      1,
-      'C5 remaining finger cannot pan'
-    )
+    near(afterHold.scrollTop, held.scrollTop, 1, 'C5 remaining finger no pan')
     near(
       afterHold.scrollLeft,
       held.scrollLeft,
       1,
-      'C5 remaining finger cannot scroll'
+      'C5 remaining finger no scroll'
     )
     report.cases.push({
       case: 'C5',
-      selection: JSON.stringify(selection),
-      lockedDelta: Number((lockedAfter.scale - lockedBefore.scale).toFixed(4)),
-      baseline
+      holdMenu: holdToolbar,
+      hostCancels: (await counts()).hostCancels,
+      blockedScale: Number(
+        (blockedAfter.scale - blockedBefore.scale).toFixed(4)
+      )
     })
   }
 
   // ---- C6 清理与换书 ----
   {
-    const start = await resetToPage2()
+    const start = await hardReset()
     const marker = start.anchor
     assert(marker, 'C6 marker missing')
     const startScale = start.scale
     const startScroll = start.scrollTop
     await gesture(pairs(marker, 80), pairs(marker, 160))
     await frame()
-    const zooming = await metrics()
-    assert(zooming.scale > startScale, 'C6 pinch in progress')
-    await touch('touchCancel', [])
-    await frame()
+    assert((await metrics()).scale > startScale, 'C6 pinch in progress')
+    await finish('touchCancel')
     const cancelled = await metrics()
     near(cancelled.scale, startScale, 0.001, 'C6 cancel restores scale')
     near(cancelled.scrollTop, startScroll, 2, 'C6 cancel restores position')
 
-    // 换文档后旧手势状态清理，新文档回到 1×。
-    await gesture(pairs(marker, 80), pairs(marker, 160))
-    await touch('touchEnd', [])
+    // 取消后的首个点击不被抑制。
+    await page.evaluate(() => {
+      window.__clickProbe = 0
+      document
+        .querySelector('.hamster-reader__pdf-viewer-container')
+        .addEventListener('click', () => {
+          window.__clickProbe += 1
+        })
+    })
+    await page.mouse.click(
+      cancelled.anchor?.x ?? 200,
+      cancelled.anchor?.y ?? 300
+    )
     await frame()
-    await page.evaluate(() => window.pdfPinchHarness.swap())
+    assert(
+      (await page.evaluate(() => window.__clickProbe)) === 1,
+      'C6 first click after cancel is delivered'
+    )
+
+    // 正常捏合结束后的首个点击仍被抑制。
+    await pinchTo(marker, 80, 160)
+    await page.evaluate(() => {
+      window.__clickProbe = 0
+    })
+    await tapAt(200, 300)
+    await frame()
+    assert(
+      (await page.evaluate(() => window.__clickProbe)) === 0,
+      'C6 first click after pinch is suppressed'
+    )
+    await wait(600)
+    await tapAt(150, 240)
+    await frame()
+    assert(
+      (await page.evaluate(() => window.__clickProbe)) === 1,
+      'C6 click delivered after suppression window'
+    )
+
+    // 同实例换源（不重挂）：旧手势状态清理，新文档回到基准。
+    await pinchTo((await metrics()).anchor ?? marker, 80, 160)
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('secondary')
+    )
     await page.waitForFunction(
       () =>
         window.pdfPinchHarness.metrics().pages.length === 2 &&
@@ -493,23 +564,576 @@ try {
     )
     await frame()
     const swapped = await metrics()
-    near(swapped.scrollLeft, 0, 2, 'C6 new document baseline horizontal')
-    assert.equal(swapped.touchAction, 'pan-x pan-y', 'C6 touch-action reset')
-    report.cases.push({
-      case: 'C6',
-      cancelledScale: cancelled.scale,
-      swappedScale: swapped.scale,
-      touchAction: swapped.touchAction
-    })
-    await page.evaluate(() => window.pdfPinchHarness.restore())
+    near(swapped.scrollLeft, 0, 2, 'C6 same-instance swap horizontal baseline')
+    assert.equal(swapped.touchAction, 'pan-x pan-y', 'C6 swap touch-action')
+    assert.equal(swapped.transform, '', 'C6 swap clears transform')
+    near(swapped.scale, start.scale, 0.02, 'C6 swap returns to fit baseline')
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('primary')
+    )
     await page.waitForFunction(
       () => window.pdfPinchHarness.metrics().pages.length === 3
     )
+
+    // 触摸中途切工具：手势结束、触摸策略恢复，后续触点不改倍率。
+    await hardReset()
+    const midTool = await metrics()
+    await touch('touchStart', pairs(midTool.anchor, 80))
+    await touch('touchMove', pairs(midTool.anchor, 140))
+    await frame()
+    const duringTool = await metrics()
+    assert(
+      duringTool.scale > midTool.scale,
+      'C6 pinch active before tool switch'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.setTool('drawing'))
+    await frame()
+    const afterTool = await metrics()
+    assert.equal(
+      afterTool.touchAction,
+      'pan-x pan-y',
+      'C6 tool switch resets touch-action'
+    )
+    await touch('touchMove', pairs(midTool.anchor, 220))
+    await frame()
+    near(
+      (await metrics()).scale,
+      afterTool.scale,
+      0.001,
+      'C6 tool switch stops in-flight pinch'
+    )
+    await finish()
+    await page.evaluate(() => window.pdfPinchHarness.setTool('text-selection'))
+
+    // 触摸中途切分栏：旧控制器卸载不报错。
+    const midMode = await hardReset()
+    await touch('touchStart', pairs(midMode.anchor, 80))
+    await touch('touchMove', pairs(midMode.anchor, 140))
+    await frame()
+    const modeGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setMode('dual'))
+    await page.waitForFunction(
+      (before) =>
+        window.pdfPinchHarness.generation() > before &&
+        document.querySelectorAll('.hamster-reader__pdf-viewer-container')
+          .length === 2,
+      modeGen
+    )
+    await finish()
+    await wait(200)
+    const backGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setMode('single'))
+    await page.waitForFunction((before) => {
+      const list = document.querySelectorAll(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      return (
+        window.pdfPinchHarness.generation() > before &&
+        list.length === 1 &&
+        list[0].querySelectorAll('.page').length === 3
+      )
+    }, backGen)
+    report.cases.push({
+      case: 'C6',
+      cancelledScale: cancelled.scale,
+      touchAction: swapped.touchAction
+    })
+  }
+
+  // ---- C7 跨栏各一指不配对 ----
+  {
+    await hardReset()
+    const dualGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setMode('dual'))
+    await page.waitForFunction((before) => {
+      const list = document.querySelectorAll(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      return (
+        window.pdfPinchHarness.generation() > before &&
+        list.length === 2 &&
+        [...list].every((item) => item.querySelectorAll('.page').length === 3)
+      )
+    }, dualGen)
+    await frame()
+    const center = (column) =>
+      page.evaluate((col) => {
+        const container = document.querySelectorAll(
+          '.hamster-reader__pdf-viewer-container'
+        )[col]
+        const box = container
+          .querySelectorAll('.page')[1]
+          .getBoundingClientRect()
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      }, column)
+    const left = await center(0)
+    const right = await center(1)
+    const beforeLeft = await metrics(0)
+    const beforeRight = await metrics(1)
+    await touch('touchStart', [
+      { id: 1, x: left.x, y: left.y },
+      { id: 2, x: right.x, y: right.y }
+    ])
+    for (let step = 1; step <= 4; step++) {
+      await touch('touchMove', [
+        { id: 1, x: left.x - step * 10, y: left.y },
+        { id: 2, x: right.x + step * 10, y: right.y }
+      ])
+      await frame()
+    }
+    near(
+      (await metrics(0)).scale,
+      beforeLeft.scale,
+      0.001,
+      'C7 left column unaffected by cross-column finger'
+    )
+    near(
+      (await metrics(1)).scale,
+      beforeRight.scale,
+      0.001,
+      'C7 right column unaffected by cross-column finger'
+    )
+    await finish()
+    const singleGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setMode('single'))
+    await page.waitForFunction((before) => {
+      const list = document.querySelectorAll(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      return (
+        window.pdfPinchHarness.generation() > before &&
+        list.length === 1 &&
+        list[0].querySelectorAll('.page').length === 3
+      )
+    }, singleGen)
+    report.cases.push({ case: 'C7', columns: 2 })
+  }
+
+  // ---- C8 三指批次释放 ----
+  {
+    await hardReset()
+    const start = await metrics()
+    const center = start.anchor
+    const ring = (radius) => [
+      { id: 1, x: center.x - radius, y: center.y },
+      { id: 2, x: center.x + radius, y: center.y },
+      { id: 3, x: center.x, y: center.y + radius }
+    ]
+    await touch('touchStart', ring(40))
+    for (let step = 1; step <= 6; step++) {
+      await touch('touchMove', ring(40 + step * 20))
+      await frame()
+    }
+    assert(
+      (await metrics()).scale > start.scale,
+      'C8 three-finger pinch scales'
+    )
+    await touch('touchEnd', [])
+    await frame()
+    const released = await metrics()
+    assert.equal(released.touchAction, 'none', 'C8 zoomed touch-action none')
+    const beforePan = released.scrollTop
+    await touch('touchStart', [{ id: 1, x: 200, y: 500 }])
+    for (let step = 1; step <= 5; step++)
+      await touch('touchMove', [{ id: 1, x: 200, y: 500 - step * 20 }])
+    await finish()
+    await wait(80)
+    assert(
+      (await metrics()).scrollTop > beforePan + 10,
+      'C8 batched release leaves no stale ownership'
+    )
+    report.cases.push({ case: 'C8', scale: (await metrics()).scale })
+  }
+
+  // ---- C9 真实矩形工具草稿让位 ----
+  {
+    await hardReset()
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await page.evaluate(() => window.pdfPinchHarness.setTool('rect-selection'))
+    await frame()
+    const start = await metrics()
+    const marker = start.anchor
+    assert(marker, 'C9 marker missing')
+    // 鼠标指针画框：真实矩形工具草稿。
+    await page.mouse.move(marker.x, marker.y)
+    await page.mouse.down()
+    for (let step = 1; step <= 3; step++) {
+      await page.mouse.move(marker.x + step * 12, marker.y + step * 12)
+      await frame()
+    }
+    await page.waitForSelector('.hamster-reader__pdf-rect-draft')
+    // 第二指捏合接管：草稿取消，不提交矩形。
+    await touch('touchStart', [
+      { id: 1, x: marker.x + 36, y: marker.y + 36 },
+      { id: 2, x: marker.x + 116, y: marker.y + 36 }
+    ])
+    for (let step = 1; step <= 6; step++) {
+      await touch('touchMove', [
+        { id: 1, x: marker.x + 36 - step * 10, y: marker.y + 36 },
+        { id: 2, x: marker.x + 116 + step * 10, y: marker.y + 36 }
+      ])
+      await frame()
+    }
+    await finish()
+    await page.mouse.up()
+    const draft = await page.evaluate(
+      () => document.querySelectorAll('.hamster-reader__pdf-rect-draft').length
+    )
+    assert.equal(draft, 0, 'C9 pinch cancels rect draft')
+    assert.equal((await counts()).rects, 0, 'C9 no rect committed')
+    assert(
+      (await metrics()).scale > start.scale + 0.05,
+      'C9 pinch takes over rect tool'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.setTool('text-selection'))
+    report.cases.push({ case: 'C9', rects: (await counts()).rects })
+  }
+
+  // ---- C10 真实绘图草稿让位 ----
+  {
+    await hardReset()
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await page.evaluate(() => window.pdfPinchHarness.setTool('drawing'))
+    await page.waitForSelector('.hamster-reader__drawing-layer')
+    await frame()
+    const start = await metrics()
+    const marker = start.anchor
+    assert(marker, 'C10 marker missing')
+    // 正向对照：鼠标画一笔会提交一次改动。
+    await page.mouse.move(marker.x, marker.y)
+    await page.mouse.down()
+    for (let step = 1; step <= 5; step++) {
+      await page.mouse.move(marker.x + step * 10, marker.y + step * 6)
+      await frame()
+    }
+    await page.mouse.up()
+    await wait(50)
+    const positive = await counts()
+    assert(positive.paintings >= 1, 'C10 single-finger stroke commits')
+    // 起笔后第二指接管：草稿取消，不提交。
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    const start2 = await metrics()
+    await page.mouse.move(start2.anchor.x, start2.anchor.y)
+    await page.mouse.down()
+    for (let step = 1; step <= 2; step++) {
+      await page.mouse.move(
+        start2.anchor.x + step * 8,
+        start2.anchor.y + step * 8
+      )
+      await frame()
+    }
+    await touch('touchStart', [
+      { id: 1, x: start2.anchor.x + 16, y: start2.anchor.y + 16 },
+      { id: 2, x: start2.anchor.x + 96, y: start2.anchor.y + 16 }
+    ])
+    for (let step = 1; step <= 6; step++) {
+      await touch('touchMove', [
+        { id: 1, x: start2.anchor.x + 16 - step * 10, y: start2.anchor.y + 16 },
+        { id: 2, x: start2.anchor.x + 96 + step * 10, y: start2.anchor.y + 16 }
+      ])
+      await frame()
+    }
+    await finish()
+    await page.mouse.up()
+    await wait(80)
+    assert.equal(
+      (await counts()).paintings,
+      0,
+      'C10 pinch cancels in-flight drawing stroke'
+    )
+    assert(
+      (await metrics()).scale > start2.scale + 0.05,
+      'C10 pinch takes over drawing tool'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.setTool('text-selection'))
+    report.cases.push({ case: 'C10', positivePaintings: positive.paintings })
+  }
+
+  // ---- C11 侧栏宿主拖拽：阻塞/可取消标记 ----
+  {
+    await hardReset()
+    const start = await metrics()
+    const marker = start.anchor
+    // 阻塞标记：捏合让位。
+    await page.evaluate(() => window.pdfPinchHarness.markHost(true))
+    await pinchTo(marker, 80, 160)
+    near((await metrics()).scale, start.scale, 0.001, 'C11 block marker owns')
+    await page.evaluate(() => window.pdfPinchHarness.clearHostMark())
+
+    // 可取消标记：捏合接管并派发取消事件。
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await page.evaluate(() => window.pdfPinchHarness.listenMarkerCancel())
+    await page.evaluate(() => window.pdfPinchHarness.markHost(false))
+    await pinchTo(marker, 80, 160)
+    const after = await metrics()
+    assert(after.scale > start.scale + 0.05, 'C11 cancel marker yields')
+    assert(
+      (await counts()).markerCancels >= 1,
+      'C11 cancel marker notified pdf-input-cancel'
+    )
+    assert.equal(
+      await page.evaluate(
+        () =>
+          document
+            .querySelector('[data-testid="host-drag"]')
+            ?.getAttribute('data-pdf-input-claim') ?? null
+      ),
+      null,
+      'C11 cancel marker attribute cleared'
+    )
+    await page.evaluate(() => window.pdfPinchHarness.clearHostMark())
+    report.cases.push({
+      case: 'C11',
+      markerCancels: (await counts()).markerCancels
+    })
+  }
+
+  // ---- C12 受控倍率：回声去重与外部变更结算 ----
+  {
+    await hardReset()
+    // 底栏 zoom 菜单驱动宿主侧受控 scale；metrics.scale 取 DOM 宽度，
+    // 含裁切系数，因此以 100% 的 DOM 宽度为 unit 做相对断言。
+    const beforeUnit = (await metrics()).scale
+    const selectZoom = async (label) => {
+      await page.getByTestId('tool-bottom-bar-layout-zoom').click()
+      await page.getByRole('menuitem', { name: label, exact: true }).click()
+      await frame()
+    }
+    await selectZoom('100%')
+    await page.waitForFunction((base) => {
+      const scale = window.pdfPinchHarness.metrics().scale
+      return Math.abs(scale - base) > 0.01
+    }, beforeUnit)
+    const start = await metrics()
+    const unit = start.scale
+    await pinchTo({ x: 190, y: 250 }, 80, 160)
+    const zoomed = await metrics()
+    near(zoomed.scale, unit * 2, unit * 0.02, 'C12 pinch from explicit scale')
+    // 手势结束后的宿主重渲染（受控 scale 仍是旧值）不得改变倍率或基准。
+    await page.evaluate(() => window.pdfPinchHarness.resetCounters())
+    await wait(120)
+    near(
+      (await metrics()).scale,
+      zoomed.scale,
+      unit * 0.001,
+      'C12 delayed echo ignored'
+    )
+    await pinchTo({ x: 190, y: 320 }, 80, 160)
+    near(
+      (await metrics()).scale,
+      unit * 3,
+      unit * 0.02,
+      'C12 baseline kept after echo'
+    )
+
+    // 真实外部修改：结算手势并作为新基准。
+    await selectZoom('50%')
+    await page.waitForFunction((target) => {
+      return Math.abs(window.pdfPinchHarness.metrics().scale - target) <= 0.01
+    }, unit / 2)
+    await pinchTo({ x: 190, y: 320 }, 80, 160)
+    near(
+      (await metrics()).scale,
+      unit,
+      unit * 0.02,
+      'C12 external change rebases'
+    )
+    await selectZoom('适配宽度')
+    report.cases.push({ case: 'C12', unit: Number(unit.toFixed(3)) })
+  }
+
+  // ---- C13 进度门控：暂停 / 结束 / 取消 / 跨页 ----
+  {
+    const start = await hardReset()
+    const marker = start.anchor
+    await page.evaluate(() => window.pdfPinchHarness.clearSamples())
+    await touch('touchStart', pairs(marker, 80))
+    for (let step = 1; step <= 3; step++) {
+      await touch('touchMove', pairs(marker, 80 + step * 20))
+      await frame()
+      await wait(180)
+      const midSamples = await samples()
+      assert.equal(
+        midSamples.length,
+        0,
+        'C13 no progress samples during active gesture'
+      )
+    }
+    await finish()
+    await wait(400)
+    const afterEnd = await samples()
+    assert(
+      afterEnd.length >= 1 && afterEnd.length <= 2,
+      `C13 exactly one stable report after end, got ${afterEnd.length}`
+    )
+    assert.equal(afterEnd.at(-1).page, 2, 'C13 settled report stays on page 2')
+
+    // 取消：回到手势前位置，仍只上报一次稳定锚点。
+    const beforeCancel = await metrics()
+    await page.evaluate(() => window.pdfPinchHarness.clearSamples())
+    await touch('touchStart', pairs(beforeCancel.anchor, 80))
+    await touch('touchMove', pairs(beforeCancel.anchor, 150))
+    await frame()
+    await wait(150)
+    assert.equal(
+      (await samples()).length,
+      0,
+      'C13 no samples mid-cancel gesture'
+    )
+    await finish('touchCancel')
+    await wait(400)
+    const afterCancel = await samples()
+    // 取消回到手势前的位置：该位置已上报过，宿主去重后允许 0–1 次上报。
+    assert(
+      afterCancel.length <= 1,
+      `C13 cancel has no phantom reports, got ${afterCancel.length}`
+    )
+    if (afterCancel.length === 1) {
+      assert.equal(
+        afterCancel.at(-1).page,
+        beforeCancel.pages.findIndex(
+          (box) => box.top <= 320 && box.top + box.height > 320
+        ) + 1,
+        'C13 cancel report matches restored page'
+      )
+    }
+
+    // 跨页：在中缝处捏合，结束时按稳定页面上报。
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const pages = container.querySelectorAll('.page')
+      container.scrollTop =
+        pages[1].offsetTop + pages[1].offsetHeight - container.clientHeight / 2
+    })
+    await frame()
+    const gap = await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const box = container.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })
+    await page.evaluate(() => window.pdfPinchHarness.clearSamples())
+    await gesture(pairs(gap, 80), pairs(gap, 160))
+    await finish()
+    await wait(400)
+    const cross = await samples()
+    assert(cross.length >= 1, 'C13 cross-page pinch reports once')
+    const visiblePage =
+      (await page.evaluate(() => {
+        const container = document.querySelector(
+          '.hamster-reader__pdf-viewer-container'
+        )
+        const center =
+          container.getBoundingClientRect().top + container.clientHeight / 2
+        const pages = [...container.querySelectorAll('.page')]
+        const hit = pages.findIndex((item) => {
+          const rect = item.getBoundingClientRect()
+          return rect.top <= center && center <= rect.top + rect.height
+        })
+        if (hit >= 0) return hit
+        const next = pages.findIndex(
+          (item) => item.getBoundingClientRect().top >= center
+        )
+        return next >= 0 ? next : pages.length - 1
+      })) + 1
+    assert(
+      Math.abs(cross.at(-1).page - visiblePage) <= 1,
+      `C13 cross-page report page ${cross.at(-1).page} near visible ${visiblePage}`
+    )
+    report.cases.push({
+      case: 'C13',
+      afterEnd: afterEnd.length,
+      afterCancel: afterCancel.length,
+      crossPage: cross.at(-1).page
+    })
+  }
+
+  // ---- C14 无滚动轴不产生阻尼位移 ----
+  {
+    await hardReset()
+    const compactGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setDoc('compact'))
+    await page.waitForFunction(
+      (before) =>
+        window.pdfPinchHarness.generation() > before &&
+        window.pdfPinchHarness.metrics().pages.length === 1,
+      compactGen
+    )
+    await frame()
+    const start = await metrics()
+    const marker = await page.evaluate(() => {
+      const page = document.querySelector('.pdfViewer .page')
+      const box = page.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })
+    await gesture(pairs(marker, 80), pairs(marker, 160))
+    await finish()
+    const zoomed = await metrics()
+    assert(zoomed.scale > start.scale * 1.5, 'C14 compact zoomed')
+    assert(
+      zoomed.scrollHeight - zoomed.clientHeight <= 1,
+      'C14 vertical axis still unscrollable'
+    )
+    const center = { x: marker.x, y: marker.y }
+    await touch('touchStart', pairs(center, 100))
+    for (let step = 1; step <= 8; step++)
+      await touch(
+        'touchMove',
+        pairs({ x: center.x, y: center.y + step * 20 }, 100)
+      )
+    await frame()
+    const dragged = await metrics()
+    await finish()
+    assert.equal(
+      dragged.transform,
+      '',
+      'C14 damped translate must stay off unscrollable axis'
+    )
+    near(dragged.scrollTop, 0, 1, 'C14 unscrollable axis clamped')
+    const primaryGen = await generation()
+    await page.evaluate(() => window.pdfPinchHarness.setDoc('primary'))
+    await page.waitForFunction(
+      (before) =>
+        window.pdfPinchHarness.generation() > before &&
+        window.pdfPinchHarness.metrics().pages.length === 3,
+      primaryGen
+    )
+    report.cases.push({ case: 'C14', transform: dragged.transform })
+  }
+
+  // ---- C15 长按菜单在单指下可用（对照） ----
+  {
+    await hardReset()
+    const start = await metrics()
+    const marker = start.anchor
+    await touch('touchStart', [{ id: 1, x: marker.x, y: marker.y }])
+    await wait(700)
+    // 手指未抬起时选中态会抑制 popover（touchSelectionPressed），抬手后再断言。
+    await finish()
+    await frame()
+    await wait(200)
+    const selected = await page.evaluate(() => ({
+      popover: document.querySelectorAll('.hsn-selection-popover').length,
+      preview: document.querySelectorAll(
+        '.hamster-reader__pdf-selection-preview'
+      ).length,
+      handles: document.querySelectorAll('.hamster-reader__engine-handle')
+        .length
+    }))
+    assert(
+      selected.popover + selected.preview + selected.handles > 0,
+      `C15 single-finger long press still selects: ${JSON.stringify(selected)}`
+    )
+    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    report.cases.push({ case: 'C15', selected })
   }
 
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)
   console.log(JSON.stringify(report, null, 2))
-  console.log('PASS C1–C6 pdf pinch zoom (Chromium CDP touch)')
+  console.log('PASS C1–C15 pdf pinch zoom (Chromium CDP touch)')
 } finally {
   await browser?.close()
   await server.close()

@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Reader } from '../../src/index'
+import { claimPdfInput } from '../../src/pdf/pdfInputClaims'
+import type { ReaderData, ReaderPageTool } from '../../src/index'
 import '../../src/styles/index.scss'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
 
@@ -104,6 +106,19 @@ const secondary = buildPdf([
   }
 ])
 
+// 单页矮文档：放大 2× 后纵向仍无可滚动范围（用于无滚动轴阻尼断言）。
+const compact = buildPdf([
+  {
+    width: 600,
+    height: 200,
+    lines: [{ text: 'COMPACT ANCHOR', x: 60, y: 120, size: 18 }, ...rows(80, 2)]
+  }
+])
+
+type DocName = 'primary' | 'secondary' | 'compact'
+
+const docs: Record<DocName, Uint8Array> = { primary, secondary, compact }
+
 type Metrics = {
   scale: number
   scrollLeft: number
@@ -119,8 +134,16 @@ type Metrics = {
   pages: { left: number; top: number; width: number; height: number }[]
 }
 
-function markerCenter(text: string, pageIndex: number) {
-  const pages = document.querySelectorAll<HTMLElement>('.pdfViewer .page')
+function containerAt(column = 0) {
+  return document.querySelectorAll<HTMLElement>(
+    '.hamster-reader__pdf-viewer-container'
+  )[column]
+}
+
+function markerCenter(text: string, pageIndex: number, column = 0) {
+  const container = containerAt(column)
+  if (!container) return null
+  const pages = container.querySelectorAll<HTMLElement>('.pdfViewer .page')
   const page = pages[pageIndex]
   if (!page) return null
   for (const span of page.querySelectorAll<HTMLElement>('.textLayer span')) {
@@ -132,16 +155,12 @@ function markerCenter(text: string, pageIndex: number) {
   return null
 }
 
-function metrics(): Metrics {
-  const container = document.querySelector<HTMLElement>(
-    '.hamster-reader__pdf-viewer-container'
-  )
-  const content = document.querySelector<HTMLElement>(
-    '.hamster-reader__pdf-viewer-container > .pdfViewer'
-  )
+function metrics(column = 0): Metrics {
+  const container = containerAt(column)
+  const content = container?.querySelector<HTMLElement>('.pdfViewer')
   if (!container || !content) throw new Error('missing pdf container')
   const pages = Array.from(
-    document.querySelectorAll<HTMLElement>('.pdfViewer .page')
+    container.querySelectorAll<HTMLElement>('.pdfViewer .page')
   ).map((page) => {
     const rect = page.getBoundingClientRect()
     return {
@@ -163,32 +182,177 @@ function metrics(): Metrics {
     touchAction: container.style.touchAction,
     transform: content.style.transform,
     visualViewportScale: window.visualViewport?.scale ?? 1,
-    anchor: markerCenter('ANCHOR2', 1),
+    anchor: markerCenter('ANCHOR2', 1, column),
     pages
   }
 }
 
+const sampleLog: { page: number; percentage: number }[] = []
+const echoLog: number[] = []
+let paintingObjectCount = 0
+let renderGeneration = 0
+const counters = {
+  rects: 0,
+  paintings: 0,
+  hostCancels: 0,
+  markerCancels: 0
+}
+
 function Harness() {
-  const [doc, setDoc] = useState<'primary' | 'secondary'>('primary')
+  renderGeneration += 1
+  const [doc, setDoc] = useState<DocName>('primary')
   const [key, setKey] = useState(0)
+  const [mode, setMode] = useState<'single' | 'dual'>('single')
+  const [tool, setTool] = useState<ReaderPageTool>('text-selection')
+  const [data, setData] = useState<ReaderData>({})
+  const [scale, setScale] = useState<number | undefined>(undefined)
+  const hostClaim = useRef<(() => void) | null>(null)
+  const scaleRef = useRef<number | null>(null)
+  // 宿主必须提供稳定的 engineSource 身份，否则 PdfDocumentViewer 每次
+  // 父级重渲染都会重置 1× 基准与手势状态。
+  const engineSource = useMemo(
+    () => ({
+      format: 'pdf' as const,
+      data: docs[doc],
+      workerSrc: workerUrl
+    }),
+    [doc]
+  )
+
   control.setDoc = (value) => {
     setDoc(value)
     setKey((current) => current + 1)
   }
+  // 同实例换源：不换 key，验证旧手势在新文档上的清理。
+  control.swapSameInstance = (value) => setDoc(value)
   control.reset = () => setKey((current) => current + 1)
-  return (
-    <div style={{ width: 380, height: 640, position: 'relative' }}>
+  control.setMode = (value) => {
+    setMode(value)
+    setKey((current) => current + 1)
+  }
+  control.setTool = (value) => setTool(value)
+  control.setScale = (value) => setScale(value ?? undefined)
+  control.echoScale = () => {
+    if (scaleRef.current !== null) setScale(scaleRef.current)
+  }
+  const ensureHost = (): HTMLDivElement | null => {
+    const roots = document.querySelectorAll<HTMLElement>('.hamster-reader')
+    const root = roots[0]
+    if (!root) return null
+    const existing = root.querySelector<HTMLDivElement>(
+      '[data-testid="host-drag"]'
+    )
+    if (existing) return existing
+    const element = document.createElement('div')
+    element.dataset.testid = 'host-drag'
+    element.style.cssText =
+      'position:absolute;left:0;bottom:0;width:80px;height:24px;background:#eee'
+    root.appendChild(element)
+    return element
+  }
+  control.claimHost = (blocking) => {
+    hostClaim.current?.()
+    hostClaim.current = null
+    const element = ensureHost()
+    if (!element) return
+    element.setAttribute('data-pdf-input-claim', blocking ? 'block' : 'cancel')
+    hostClaim.current = claimPdfInput(
+      element,
+      () => {
+        counters.hostCancels += 1
+      },
+      { blocking }
+    )
+  }
+  control.releaseHost = () => {
+    hostClaim.current?.()
+    hostClaim.current = null
+  }
+  control.markHost = (blocking) => {
+    const element = ensureHost()
+    if (!element) return
+    element.setAttribute('data-pdf-input-claim', blocking ? 'block' : 'cancel')
+  }
+  control.clearHostMark = () => {
+    ensureHost()?.removeAttribute('data-pdf-input-claim')
+  }
+  control.clearSamples = () => {
+    sampleLog.length = 0
+  }
+  control.resetCounters = () => {
+    counters.rects = 0
+    counters.paintings = 0
+    counters.hostCancels = 0
+    counters.markerCancels = 0
+  }
+  control.listenMarkerCancel = () => {
+    ensureHost()?.addEventListener('pdf-input-cancel', () => {
+      counters.markerCancels += 1
+    })
+  }
+
+  const reader = (column: number, width: number) => (
+    <div style={{ width, height: 640, position: 'relative' }}>
       <div style={{ position: 'absolute', inset: 0, height: '100%' }}>
         <Reader
-          key={`${doc}-${key}`}
-          engineSource={{
-            format: 'pdf',
-            data: doc === 'primary' ? primary : secondary,
-            workerSrc: workerUrl
-          }}
+          key={`${doc}-${key}-${column}`}
+          engineSource={engineSource}
           renderMode='layout'
+          selectedTool={tool}
+          scale={scale}
+          data={data}
+          onScaleChange={(next) => {
+            scaleRef.current = next
+            echoLog.push(next)
+          }}
+          onDataChange={(next) => {
+            setData(next)
+            const progress = next.layoutReadingProgress
+            if (progress && 'verticalPercentage' in progress)
+              sampleLog.push({
+                page: progress.pageNumber,
+                percentage: progress.verticalPercentage
+              })
+          }}
+          onCreateRect={() => {
+            counters.rects += 1
+          }}
+          onPagePaintingsChange={(next) => {
+            const total = Object.values(next).reduce(
+              (sum, doc) =>
+                sum +
+                (doc && typeof doc === 'object' && 'objects' in doc
+                  ? (doc.objects as unknown[]).length
+                  : 0),
+              0
+            )
+            if (total > paintingObjectCount) {
+              counters.paintings += total - paintingObjectCount
+              paintingObjectCount = total
+            } else {
+              paintingObjectCount = total
+            }
+          }}
+          onAnnotationHistoryChange={(_next, detail) => {
+            if (detail.source === 'reset') counters.paintings = 0
+          }}
           isPdf
         />
+      </div>
+    </div>
+  )
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <div style={{ display: 'flex' }}>
+        {mode === 'single' ? (
+          reader(0, 380)
+        ) : (
+          <>
+            {reader(0, 190)}
+            {reader(1, 190)}
+          </>
+        )}
       </div>
     </div>
   )
@@ -197,21 +361,62 @@ function Harness() {
 declare global {
   interface Window {
     pdfPinchHarness: {
-      metrics: () => Metrics
+      metrics: (column?: number) => Metrics
       ready: boolean
       swap: () => void
+      swapSameInstance: (doc: DocName) => void
       restore: () => void
       reset: () => void
+      setMode: (mode: 'single' | 'dual') => void
+      setTool: (tool: ReaderPageTool) => void
+      claimHost: (blocking: boolean) => void
+      releaseHost: () => void
+      markHost: (blocking: boolean) => void
+      clearHostMark: () => void
+      listenMarkerCancel: () => void
+      clearSamples: () => void
+      resetCounters: () => void
+      samples: () => { page: number; percentage: number }[]
+      counts: () => typeof counters
+      setDoc: (doc: DocName) => void
+      setScale: (scale: number | null) => void
+      echoScale: () => void
+      scaleEchoes: () => number[]
+      generation: () => number
     }
   }
 }
 
 const control: {
-  setDoc: (value: 'primary' | 'secondary') => void
+  setDoc: (value: DocName) => void
+  swapSameInstance: (value: DocName) => void
   reset: () => void
+  setMode: (value: 'single' | 'dual') => void
+  setTool: (value: ReaderPageTool) => void
+  claimHost: (blocking: boolean) => void
+  releaseHost: () => void
+  markHost: (blocking: boolean) => void
+  clearHostMark: () => void
+  listenMarkerCancel: () => void
+  clearSamples: () => void
+  resetCounters: () => void
+  setScale: (value: number | null) => void
+  echoScale: () => void
 } = {
   setDoc: () => undefined,
-  reset: () => undefined
+  swapSameInstance: () => undefined,
+  reset: () => undefined,
+  setMode: () => undefined,
+  setTool: () => undefined,
+  claimHost: () => undefined,
+  releaseHost: () => undefined,
+  markHost: () => undefined,
+  clearHostMark: () => undefined,
+  listenMarkerCancel: () => undefined,
+  clearSamples: () => undefined,
+  resetCounters: () => undefined,
+  setScale: () => undefined,
+  echoScale: () => undefined
 }
 
 createRoot(document.getElementById('root')!).render(<Harness />)
@@ -220,6 +425,23 @@ window.pdfPinchHarness = {
   metrics,
   ready: true,
   swap: () => control.setDoc('secondary'),
+  swapSameInstance: (doc) => control.swapSameInstance(doc),
   restore: () => control.setDoc('primary'),
-  reset: () => control.reset()
+  reset: () => control.reset(),
+  setMode: (mode) => control.setMode(mode),
+  setTool: (tool) => control.setTool(tool),
+  claimHost: (blocking) => control.claimHost(blocking),
+  releaseHost: () => control.releaseHost(),
+  markHost: (blocking) => control.markHost(blocking),
+  clearHostMark: () => control.clearHostMark(),
+  listenMarkerCancel: () => control.listenMarkerCancel(),
+  clearSamples: () => control.clearSamples(),
+  resetCounters: () => control.resetCounters(),
+  samples: () => sampleLog.map((sample) => ({ ...sample })),
+  counts: () => ({ ...counters }),
+  setDoc: (doc) => control.setDoc(doc),
+  setScale: (value) => control.setScale(value),
+  echoScale: () => control.echoScale(),
+  scaleEchoes: () => [...echoLog],
+  generation: () => renderGeneration
 }

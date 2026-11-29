@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { pdfHighlightFill, pdfRangeClientRects } from '../pdf/pdfSelectionPaint'
 import { snapshotPdfRange } from '../pdf/pdfRangeRetention'
+import { claimPdfInput } from '../pdf/pdfInputClaims'
 import { PdfTouchSelectionHandle } from './PdfTouchSelectionHandle'
 import { usesTouchMagnifier } from './IntermediateDocumentViewer/selectionInteraction'
 import { textCaretAtPoint } from './selection/textCaretAtPoint'
@@ -182,6 +183,8 @@ export function EngineSelectionControls({
     clientY: number
   } | null>(null)
   const cancelDrag = useRef<() => void>(() => {})
+  // 双指接管时取消进行中的手柄拖拽并恢复原选区。
+  const claimRelease = useRef<(() => void) | null>(null)
   const startScroll = useRef<() => void>(() => {})
   const callbacks = useRef({
     onUpdate,
@@ -221,6 +224,8 @@ export function EngineSelectionControls({
       replayRelease(event)
       if (drag.current !== active) return
       drag.current = null
+      claimRelease.current?.()
+      claimRelease.current = null
       stopScroll()
       delete containerRef.current?.dataset.pdfHandleDragging
       if (active.element.hasPointerCapture?.(active.pointer))
@@ -763,6 +768,12 @@ export function EngineSelectionControls({
                   setDragging(true)
                   if (pdfTouch && containerRef.current)
                     containerRef.current.dataset.pdfHandleDragging = 'true'
+                  claimRelease.current?.()
+                  claimRelease.current = claimPdfInput(
+                    containerRef.current,
+                    () => cancelDrag.current(),
+                    { blocking: true }
+                  )
                   onEditingChange(true)
                   if (pdfTouch)
                     callbacks.current.onPreview?.(current.cloneRange())
