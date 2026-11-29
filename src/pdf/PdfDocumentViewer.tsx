@@ -39,10 +39,7 @@ import {
   CroppedPdfViewer,
   isTopAlignedXyzDestination
 } from './CroppedPdfViewer'
-import {
-  createPdfPinchZoom,
-  type PdfPinchZoomController
-} from './pdfPinchZoom'
+import { createPdfPinchZoom, type PdfPinchZoomController } from './pdfPinchZoom'
 import { groupHiddenPages, normalizeHiddenPageNumbers } from './hiddenPages'
 import { PdfHiddenPageGroupControls } from './PdfHiddenPageGroupControls'
 import { PdfHiddenPageRestoreModal } from './PdfHiddenPageRestoreModal'

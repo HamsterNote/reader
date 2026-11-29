@@ -18,14 +18,8 @@ describe('pinchTargetScale', () => {
   })
 
   it('clamps to 1x–3x of the baseline', () => {
-    expect(pinchTargetScale(1, 80, 320, 1)).toBeCloseTo(
-      PDF_PINCH_MAX_FACTOR,
-      6
-    )
-    expect(pinchTargetScale(1, 80, 40, 1)).toBeCloseTo(
-      PDF_PINCH_MIN_FACTOR,
-      6
-    )
+    expect(pinchTargetScale(1, 80, 320, 1)).toBeCloseTo(PDF_PINCH_MAX_FACTOR, 6)
+    expect(pinchTargetScale(1, 80, 40, 1)).toBeCloseTo(PDF_PINCH_MIN_FACTOR, 6)
   })
 
   it('uses the current start scale when the gesture begins above 1x', () => {

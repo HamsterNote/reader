@@ -48,13 +48,11 @@ try {
     maxTouchPoints: 5
   })
 
-  const frame = () =>
-    page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done(null)))
-        )
+  const settle = () =>
+    new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done(null)))
     )
+  const frame = () => page.evaluate(settle)
   const metrics = () => page.evaluate(() => window.pdfPinchHarness.metrics())
   const touch = (type, points) =>
     cdp.send('Input.dispatchTouchEvent', {
@@ -288,10 +286,7 @@ try {
     const over = { x: 300, y: 320 }
     await touch('touchStart', pairs(over, 100))
     for (let step = 1; step <= 8; step++)
-      await touch(
-        'touchMove',
-        pairs({ x: over.x - step * 25, y: over.y }, 100)
-      )
+      await touch('touchMove', pairs({ x: over.x - step * 25, y: over.y }, 100))
     await frame()
     const damped = await metrics()
     const translateX = Number(
@@ -358,9 +353,7 @@ try {
     near(landedMarker.y, finalMid.y, 4, 'C4 anchor Y at final midpoint')
     const page2 = landed.pages[1]
     assert(
-      page2 &&
-        page2.top < 640 &&
-        page2.top + page2.height > 0,
+      page2 && page2.top < 640 && page2.top + page2.height > 0,
       'C4 page 2 stays on screen'
     )
     // 普通纵向滚动恢复。
@@ -466,9 +459,7 @@ try {
     report.cases.push({
       case: 'C5',
       selection: JSON.stringify(selection),
-      lockedDelta: Number(
-        (lockedAfter.scale - lockedBefore.scale).toFixed(4)
-      ),
+      lockedDelta: Number((lockedAfter.scale - lockedBefore.scale).toFixed(4)),
       baseline
     })
   }

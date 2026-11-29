@@ -12,8 +12,7 @@ type PageSpec = {
   lines: Line[]
 }
 
-const escapeText = (value: string) =>
-  value.replace(/([\\()])/g, '\\$1')
+const escapeText = (value: string) => value.replace(/([\\()])/g, '\\$1')
 
 function buildPdf(pages: PageSpec[]): Uint8Array {
   const objects: string[] = []
@@ -37,7 +36,8 @@ function buildPdf(pages: PageSpec[]): Uint8Array {
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
   })
   objects[0] = '<< /Type /Catalog /Pages 2 0 R >>'
-  objects[1] = `<< /Type /Pages /Kids [${pageObjectNumbers.map((number) => `${number} 0 R`).join(' ')}] /Count ${pages.length} >>`
+  const kids = pageObjectNumbers.map((number) => `${number} 0 R`).join(' ')
+  objects[1] = `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`
   objects[fontNumber - 1] =
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
 
@@ -51,7 +51,9 @@ function buildPdf(pages: PageSpec[]): Uint8Array {
   result += `xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets
     .slice(1)
     .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
-    .join('')}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+    .join(
+      ''
+    )}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
   return new TextEncoder().encode(result)
 }
 
@@ -67,7 +69,10 @@ const primary = buildPdf([
   {
     width: 600,
     height: 800,
-    lines: [{ text: 'PAGE ONE MARKER', x: 60, y: 720, size: 20 }, ...rows(660, 10)]
+    lines: [
+      { text: 'PAGE ONE MARKER', x: 60, y: 720, size: 20 },
+      ...rows(660, 10)
+    ]
   },
   {
     width: 600,

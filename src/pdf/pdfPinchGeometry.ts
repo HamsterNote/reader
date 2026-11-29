@@ -16,7 +16,8 @@ export function pinchTargetScale(
   distance: number,
   baseline: number
 ): number {
-  if (!(startDistance > 0) || !(baseline > 0)) return baseline
+  if (!Number.isFinite(startDistance) || startDistance <= 0) return baseline
+  if (!Number.isFinite(baseline) || baseline <= 0) return baseline
   const ratio = distance / startDistance
   const min = baseline * PDF_PINCH_MIN_FACTOR
   const max = baseline * PDF_PINCH_MAX_FACTOR
@@ -27,8 +28,7 @@ export function pinchTargetScale(
 export function dampedOverscroll(excess: number): number {
   const damped = excess / PDF_PINCH_OVERSCROLL_DAMPING
   return (
-    Math.sign(damped) *
-    Math.min(PDF_PINCH_OVERSCROLL_LIMIT, Math.abs(damped))
+    Math.sign(damped) * Math.min(PDF_PINCH_OVERSCROLL_LIMIT, Math.abs(damped))
   )
 }
 

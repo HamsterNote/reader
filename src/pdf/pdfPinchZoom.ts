@@ -102,10 +102,7 @@ function touchById(list: TouchList, id: number): Touch | null {
  * 找到中点下的原页点：中点落在页间距或空白时，取最近的可见页面，
  * 并把页内坐标夹进该页矩形；同距按阅读顺序（较小页码）。
  */
-function resolveAnchor(
-  viewer: PdfPinchViewer,
-  mid: Point
-): Anchor | null {
+function resolveAnchor(viewer: PdfPinchViewer, mid: Point): Anchor | null {
   const candidates: { pageNumber: number; view: PdfPinchPageView }[] = []
   const push = (index: number) => {
     const view = viewer.getPageView(index)
@@ -178,8 +175,7 @@ export function createPdfPinchZoom(
   }
 
   const setTransform = (x: number, y: number) => {
-    content.style.transform =
-      x || y ? `translate3d(${x}px, ${y}px, 0)` : ''
+    content.style.transform = x || y ? `translate3d(${x}px, ${y}px, 0)` : ''
   }
 
   const applyOverscroll = (left: number, top: number) => {
@@ -309,7 +305,11 @@ export function createPdfPinchZoom(
     const safeBottom = box.bottom - insets.bottom
     const targetY = clampToSafeViewport(state.lastMid.y, safeTop, safeBottom)
     const max = maxScroll()
-    container.scrollTop = clamp(container.scrollTop + rect.top + vy! - targetY, 0, max.top)
+    container.scrollTop = clamp(
+      container.scrollTop + rect.top + vy! - targetY,
+      0,
+      max.top
+    )
     overscroll = { x: 0, y: 0 }
     setTransform(0, 0)
   }
@@ -355,10 +355,7 @@ export function createPdfPinchZoom(
     if (!anchor) return false
     stopRebound()
     pan = null
-    const startDistance = Math.max(
-      1,
-      distance(toPoint(first), toPoint(second))
-    )
+    const startDistance = Math.max(1, distance(toPoint(first), toPoint(second)))
     pinch = {
       ids: [first.identifier, second.identifier],
       startDistance,
@@ -410,8 +407,7 @@ export function createPdfPinchZoom(
     if (event.touches.length >= 2) {
       const first = event.touches[0]!
       const second = event.touches[1]!
-      if (!pinch && beginPinch(first, second)) prevent(event)
-      else if (pinch) prevent(event)
+      if (pinch || beginPinch(first, second)) prevent(event)
       return
     }
     const touch = event.touches[0]
