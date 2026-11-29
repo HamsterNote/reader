@@ -30,6 +30,7 @@ import { captureViewportRectAsStored } from './pdfOverlayGeometry'
 import { deriveRectsForCanonicalRange } from './pdfSelectionSerializer'
 import type { PdfPageSelectionContext } from './pdfSelectionSerializer'
 import { getSelectionGroup } from '../components/selection/selectionGroups'
+import { claimPdfInput } from './pdfInputClaims'
 
 export type PdfPageOverlayGeometry = {
   readonly viewport: OverlayViewport
@@ -108,6 +109,13 @@ export function PdfPageOverlayLayer({
   const pageId = `page-${pageNumber}`
   const [rectDraft, setRectDraft] = useState<RectDraft | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
+  // 双指接管时取消未提交的框选草稿，并释放指针捕获。
+  const claimRef = useRef<(() => void) | null>(null)
+  const releaseClaim = useCallback(() => {
+    claimRef.current?.()
+    claimRef.current = null
+  }, [])
+  useEffect(() => releaseClaim, [releaseClaim])
 
   const pageRanges = ranges.filter((range) => {
     const ids = [
@@ -234,13 +242,27 @@ export function PdfPageOverlayLayer({
 
   const handleRectPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (tool !== 'rect-selection' || event.button !== 0) return
+    // 已有草稿时忽略附加触点：双指接管只会取消，不会重新起框。
+    if (claimRef.current) return
     const point = toPagePoint(event)
-    event.currentTarget.setPointerCapture(event.pointerId)
+    const element = event.currentTarget
+    const pointer = event.pointerId
+    element.setPointerCapture(pointer)
     setRectDraft({
       startX: point.x,
       startY: point.y,
       currentX: point.x,
       currentY: point.y
+    })
+    releaseClaim()
+    claimRef.current = claimPdfInput(overlayRef.current, () => {
+      try {
+        if (element.hasPointerCapture?.(pointer))
+          element.releasePointerCapture(pointer)
+      } catch {
+        // 捕获可能已由浏览器释放。
+      }
+      setRectDraft(null)
     })
     event.preventDefault()
   }
@@ -252,6 +274,7 @@ export function PdfPageOverlayLayer({
   }
 
   const handleRectPointerUp = () => {
+    releaseClaim()
     if (!rectDraft) return
     setRectDraft(null)
 
@@ -317,7 +340,10 @@ export function PdfPageOverlayLayer({
         tool === 'rect-selection' ? handleRectPointerMove : undefined
       }
       onPointerUp={tool === 'rect-selection' ? handleRectPointerUp : undefined}
-      onPointerCancel={() => setRectDraft(null)}
+      onPointerCancel={() => {
+        releaseClaim()
+        setRectDraft(null)
+      }}
       style={{
         pointerEvents:
           tool === 'rect-selection' || tool === 'drawing' ? 'auto' : 'none'

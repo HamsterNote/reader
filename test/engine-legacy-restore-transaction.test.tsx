@@ -94,7 +94,8 @@ beforeEach(() => {
     setSelectionRange: vi.fn(),
     hitTestSelection: () => null,
     serializeRangeEndpoint: () => null,
-    serializeSelection: () => null
+    serializeSelection: () => null,
+    isGestureActive: () => false
   }
 })
 

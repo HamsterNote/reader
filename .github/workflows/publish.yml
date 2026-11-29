@@ -41,6 +41,8 @@ jobs:
             PUBLISH_TAG=ham365
           elif [[ "$PKG_VERSION" == *-ham400.* ]]; then
             PUBLISH_TAG=ham400
+          elif [[ "$PKG_VERSION" == *-ham414.* ]]; then
+            PUBLISH_TAG=ham414
           elif [[ "$PKG_VERSION" == *-ham394.* ]]; then
             PUBLISH_TAG=ham394
           elif [[ "$PKG_VERSION" == *-ham373.* ]]; then

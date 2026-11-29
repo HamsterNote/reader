@@ -1187,6 +1187,8 @@ export function EngineDocumentViewer(props: Props) {
   }, [])
   const onPdfTextReady = useCallback((loadedPages: readonly number[]) => {
     latest.current.onPageLoadStatusChange?.([...loadedPages])
+    // 手势期间 textLayer 会随倍率重建，等手势结束由统一 flush 上报。
+    if (pdf.current?.isGestureActive()) return
     const position = capturePdfPosition()
     if (position) publishPosition(position.pageNumber)
     const id = values.current.selected
@@ -2074,6 +2076,7 @@ export function EngineDocumentViewer(props: Props) {
                 : props.scale
             }
             defaultScale={props.defaultScale}
+            scaleRevision={props.nativeLayoutZoomRevision}
             fitWidth={props.nativeLayoutZoom === 'fit-width'}
             ranges={ranges}
             rects={rects}

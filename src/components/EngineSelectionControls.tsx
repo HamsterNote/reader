@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { pdfHighlightFill, pdfRangeClientRects } from '../pdf/pdfSelectionPaint'
 import { snapshotPdfRange } from '../pdf/pdfRangeRetention'
+import { claimPdfInput } from '../pdf/pdfInputClaims'
 import { PdfTouchSelectionHandle } from './PdfTouchSelectionHandle'
 import { usesTouchMagnifier } from './IntermediateDocumentViewer/selectionInteraction'
 import { textCaretAtPoint } from './selection/textCaretAtPoint'
@@ -182,6 +183,7 @@ export function EngineSelectionControls({
     clientY: number
   } | null>(null)
   const cancelDrag = useRef<() => void>(() => {})
+  const claimRelease = useRef<(() => void) | null>(null)
   const startScroll = useRef<() => void>(() => {})
   const callbacks = useRef({
     onUpdate,
@@ -205,6 +207,7 @@ export function EngineSelectionControls({
     let scrollFrame = 0
     let scrollTime = 0
     let scrollRemainder = 0
+    let bypassed = false
     const stopScroll = () => {
       cancelAnimationFrame(scrollFrame)
       scrollFrame = 0
@@ -218,9 +221,11 @@ export function EngineSelectionControls({
       const active = drag.current
       if (!active || (event && event.pointerId !== active.pointer)) return
       // The release can contain a newer point than the last pointermove.
-      replayRelease(event)
+      if (!bypassed) replayRelease(event)
       if (drag.current !== active) return
       drag.current = null
+      claimRelease.current?.()
+      claimRelease.current = null
       stopScroll()
       delete containerRef.current?.dataset.pdfHandleDragging
       if (active.element.hasPointerCapture?.(active.pointer))
@@ -230,6 +235,7 @@ export function EngineSelectionControls({
       callbacks.current.magnifier?.end()
       if (
         event?.type === 'pointerup' &&
+        !bypassed &&
         active.valid &&
         active.current.startContainer.isConnected &&
         active.current.endContainer.isConnected &&
@@ -386,6 +392,7 @@ export function EngineSelectionControls({
         return
       }
       event.preventDefault()
+      bypassed = false
       active.clientX = event.clientX
       active.clientY = event.clientY
       update(active)
@@ -400,7 +407,19 @@ export function EngineSelectionControls({
       // A fresh down is a new gesture, including WebKit's reused mouse ID.
       // Recover a session whose terminal pointer event never reached us.
       const active = drag.current
-      if (!active) return
+      if (!active) {
+        bypassed = false
+        return
+      }
+      if (pdfHandles && event.pointerId !== active.pointer) {
+        // An outside press abandons the draft unless the owner resumes moving.
+        // Its up/cancel must never release the owner's capture or pinch claim.
+        bypassed = !(
+          event.target instanceof Node &&
+          containerRef.current?.contains(event.target)
+        )
+        return
+      }
       if (
         showPopoverWhileDragging &&
         event.target instanceof Node &&
@@ -421,14 +440,12 @@ export function EngineSelectionControls({
     const touchStart = (event: TouchEvent) => {
       const active = drag.current
       if (!active || !usesTouchMagnifier(active.pointerType)) return
-      if (event.touches.length !== 1) {
-        finish()
-        return
-      }
       // Pointerdown precedes touchstart. Bind only the touch on our handle;
       // an unrelated finger must never move or commit this endpoint.
-      if (event.target === active.element)
-        active.touch = event.changedTouches[0]?.identifier
+      if (active.touch === undefined)
+        active.touch = Array.from(event.changedTouches).find(
+          (touch) => (touch.target ?? event.target) === active.element
+        )?.identifier
     }
     const touchPoint = (event: TouchEvent, type: string): DragPoint | null => {
       const active = drag.current
@@ -763,6 +780,12 @@ export function EngineSelectionControls({
                   setDragging(true)
                   if (pdfTouch && containerRef.current)
                     containerRef.current.dataset.pdfHandleDragging = 'true'
+                  claimRelease.current?.()
+                  claimRelease.current = claimPdfInput(
+                    containerRef.current,
+                    () => cancelDrag.current(),
+                    { blocking: true }
+                  )
                   onEditingChange(true)
                   if (pdfTouch)
                     callbacks.current.onPreview?.(current.cloneRange())

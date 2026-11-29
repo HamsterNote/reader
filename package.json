@@ -1,6 +1,6 @@
 {
   "name": "@hamster-note/reader",
-  "version": "3.1.0",
+  "version": "3.1.0-ham414.1",
   "description": "",
   "type": "module",
   "main": "dist/index.js",
@@ -64,7 +64,8 @@
     "check:native-epub-highlights": "node scripts/check-native-epub-highlights.mjs",
     "check:pdf-inset": "node scripts/check-pdf-page-inset.mjs",
     "check:highlight-handoff": "node scripts/check-highlight-handoff.mjs",
-    "check:pdf-history": "node scripts/check-pdf-history.mjs"
+    "check:pdf-history": "node scripts/check-pdf-history.mjs",
+    "check:pdf-pinch-zoom": "node scripts/check-pdf-pinch-zoom.mjs"
   },
   "jest": {
     "preset": "jest-expo",

@@ -95,7 +95,8 @@ beforeEach(() => {
     setSelectionRange: () => {},
     hitTestSelection: () => null,
     serializeRangeEndpoint: () => null,
-    serializeSelection: () => null
+    serializeSelection: () => null,
+    isGestureActive: () => false
   }
 })
 const source = { format: 'pdf' as const, data: new Uint8Array([1]) }
