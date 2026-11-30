@@ -16,6 +16,7 @@ import {
 
 import type { ReaderSelectionRange } from '../../types/selection'
 import { forwardHighlightPointerDown } from './forwardHighlightPointerDown'
+import { isInteractiveTap } from '../reading/tapZones'
 
 type HighlightDragStart = {
   pointerId: number
@@ -25,6 +26,7 @@ type HighlightDragStart = {
   highlight: ReaderSelectionRange
   triggered: boolean
   longPressTimer: ReturnType<typeof setTimeout> | null
+  touchStartPrevented?: boolean
 }
 
 type HighlightDragOptions = {
@@ -34,6 +36,7 @@ type HighlightDragOptions = {
     clientY: number
   ) => ReaderSelectionRange | null
   onDragHighlight: ((highlight: ReaderSelectionRange) => void) | undefined
+  onTouchTap?: (id: string) => void
 }
 
 const HIGHLIGHT_DRAG_MOVE_TOLERANCE = 4
@@ -42,7 +45,8 @@ const HIGHLIGHT_TOUCH_LONG_PRESS_MS = 500
 function useLegacyHighlightDrag({
   viewerRootElement,
   resolveHighlight,
-  onDragHighlight
+  onDragHighlight,
+  onTouchTap
 }: HighlightDragOptions) {
   const dragStartRef = useRef<HighlightDragStart | null>(null)
   const dragRef = useRef<Drag | null>(null)
@@ -161,12 +165,17 @@ function useLegacyHighlightDrag({
     if (!viewerRootElement) return
 
     const preventNativeTouchGesture = (event: TouchEvent) => {
-      if (!onDragHighlight || event.touches.length !== 1) return
+      if (!onDragHighlight || event.touches.length !== 1 || !event.cancelable)
+        return
 
       const touch = event.touches[0]
       if (!touch || !resolveHighlight(touch.clientX, touch.clientY)) return
 
-      if (event.cancelable) event.preventDefault()
+      const candidate = dragStartRef.current
+      if (onTouchTap && candidate?.pointerType !== 'touch') return
+      event.preventDefault()
+      if (candidate?.pointerType === 'touch')
+        candidate.touchStartPrevented = true
     }
     viewerRootElement.addEventListener(
       'touchstart',
@@ -181,7 +190,7 @@ function useLegacyHighlightDrag({
         true
       )
     }
-  }, [onDragHighlight, resolveHighlight, viewerRootElement])
+  }, [onDragHighlight, onTouchTap, resolveHighlight, viewerRootElement])
 
   const handleHighlightPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement> | PointerEvent) => {
@@ -196,11 +205,13 @@ function useLegacyHighlightDrag({
         return
       }
       if (pendingDragStart?.triggered) return
+      const native = 'nativeEvent' in event ? event.nativeEvent : event
       if (
         !onDragHighlight ||
         !event.isPrimary ||
         (event.pointerType !== 'mouse' && event.pointerType !== 'touch') ||
-        (event.pointerType === 'mouse' && event.button !== 0)
+        (event.pointerType === 'mouse' && event.button !== 0) ||
+        (onTouchTap && isInteractiveTap(native))
       ) {
         return
       }
@@ -241,7 +252,13 @@ function useLegacyHighlightDrag({
         clearDragStart()
       }
     },
-    [activateDrag, clearDragStart, onDragHighlight, resolveHighlight]
+    [
+      activateDrag,
+      clearDragStart,
+      onDragHighlight,
+      onTouchTap,
+      resolveHighlight
+    ]
   )
 
   const handleHighlightPointerMove = useCallback(
@@ -260,9 +277,18 @@ function useLegacyHighlightDrag({
 
       const triggered = dragStart.triggered
       clearDragStart()
+      if (
+        !triggered &&
+        dragStart.touchStartPrevented &&
+        Math.abs(event.clientX - dragStart.clientX) <=
+          HIGHLIGHT_DRAG_MOVE_TOLERANCE &&
+        Math.abs(event.clientY - dragStart.clientY) <=
+          HIGHLIGHT_DRAG_MOVE_TOLERANCE
+      )
+        onTouchTap?.(dragStart.highlight.id)
       return triggered
     },
-    [clearDragStart]
+    [clearDragStart, onTouchTap]
   )
 
   const handleHighlightPointerCancel = useCallback(
@@ -301,7 +327,8 @@ export function useHighlightDrag(
   const handoff = useHighlightHandoff({
     viewerRootElement: enabled ? options.viewerRootElement : null,
     resolveHighlight: options.resolveHighlight,
-    handoff: enabled ? options.highlightDragHandoff : undefined
+    handoff: enabled ? options.highlightDragHandoff : undefined,
+    onTouchTap: options.onTouchTap
   })
   return enabled ? handoff : legacy
 }

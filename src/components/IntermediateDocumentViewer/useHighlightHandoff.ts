@@ -11,6 +11,7 @@ import {
   type ReaderHighlightDragCancelReason
 } from '../../types/highlightDrag'
 import type { ReaderSelectionRange } from '../../types/selection'
+import { isInteractiveTap } from '../reading/tapZones'
 
 type Input = ReactPointerEvent<HTMLDivElement> | PointerEvent
 type Candidate = {
@@ -23,6 +24,7 @@ type Candidate = {
   selectionDocument: Document
   state: 'pending' | 'waiting' | 'owned'
   sourceActive: boolean
+  touchStartPrevented?: boolean
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -30,11 +32,13 @@ type Candidate = {
 export function useHighlightHandoff({
   viewerRootElement,
   resolveHighlight,
-  handoff
+  handoff,
+  onTouchTap
 }: {
   viewerRootElement: HTMLElement | null
   resolveHighlight: (x: number, y: number) => ReaderSelectionRange | null
   handoff?: ReaderHighlightDragHandoff
+  onTouchTap?: (id: string) => void
 }) {
   const current = useRef<Candidate | null>(null)
   const processedMoves = useRef(new WeakSet<Event>())
@@ -146,6 +150,13 @@ export function useHighlightHandoff({
       if (triggered) consumedUps.current.add(native)
       if (candidate.state === 'owned') releaseSourceInput()
       else clear()
+      if (
+        !triggered &&
+        candidate.touchStartPrevented &&
+        Math.abs(event.clientX - candidate.x) <= 4 &&
+        Math.abs(event.clientY - candidate.y) <= 4
+      )
+        onTouchTap?.(candidate.highlight.id)
       if (candidate.state === 'waiting') {
         candidate.handoff.onGesture(
           {
@@ -158,7 +169,7 @@ export function useHighlightHandoff({
       }
       return triggered
     },
-    [clear, releaseSourceInput]
+    [clear, onTouchTap, releaseSourceInput]
   )
   const handleHighlightPointerCancel = useCallback(
     (event: Input) => {
@@ -177,11 +188,13 @@ export function useHighlightHandoff({
         cancel('pointer-cancel')
         return
       }
+      const native = 'nativeEvent' in event ? event.nativeEvent : event
       if (
         current.current ||
         !event.isPrimary ||
         !['touch', 'mouse'].includes(event.pointerType) ||
-        (event.pointerType === 'mouse' && event.button !== 0)
+        (event.pointerType === 'mouse' && event.button !== 0) ||
+        (onTouchTap && isInteractiveTap(native))
       )
         return
       const highlight = resolveHighlight(event.clientX, event.clientY)
@@ -206,7 +219,7 @@ export function useHighlightHandoff({
       if (event.cancelable) event.preventDefault()
       event.stopPropagation()
     },
-    [activate, cancel, handoff, resolveHighlight, viewerRootElement]
+    [activate, cancel, handoff, onTouchTap, resolveHighlight, viewerRootElement]
   )
   useEffect(() => {
     const doc = viewerRootElement?.ownerDocument
@@ -226,9 +239,12 @@ export function useHighlightHandoff({
         cancel('window-exit')
     }
     const touch = (event: TouchEvent) => {
+      const candidate = current.current
       if (event.touches.length > 1) cancel('pointer-cancel')
-      else if (current.current?.sourceActive && event.cancelable)
+      else if (candidate?.sourceActive && event.cancelable) {
         event.preventDefault()
+        candidate.touchStartPrevented = true
+      }
     }
     doc.addEventListener('pointerout', exit, true)
     doc.addEventListener('pointerdown', down, true)
