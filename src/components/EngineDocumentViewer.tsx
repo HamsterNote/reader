@@ -2014,11 +2014,9 @@ export function EngineDocumentViewer(props: Props) {
         }}
       >
         <EngineHighlightInteractions
-          element={
-            source?.format === 'epub'
-              ? (epubDocument?.body ?? null)
-              : rootElement
-          }
+          {...(source?.format === 'epub'
+            ? { element: epubDocument?.body ?? null, onTouchTap: activate }
+            : { element: rootElement })}
           resolveHighlight={resolveHighlight}
           highlightDragHandoff={props.highlightDragHandoff}
           onDragHighlight={
