@@ -25,10 +25,8 @@ try {
     .getByLabel('Book', { exact: true })
     .setInputFiles(resolve('test/compat/fixtures/pdf/two-column.pdf'))
   await page.locator('.textLayer span').first().waitFor()
-  // After upload the viewer may or may not scroll the page under the host bar,
-  // so the first line's initial position is nondeterministic. Drive the scroller
-  // until the first line sits just under the bar, which is the band where an
-  // unclamped above-the-selection popover lands under host chrome.
+  // Scroll the first line close enough to the bar to exercise a selection
+  // with too little room for the popover above it.
   const target = inset + 10
   const samples = []
   let stable = 0
