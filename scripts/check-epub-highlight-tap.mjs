@@ -22,7 +22,7 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false }
 })
 let browser
-async function checkTap(base, html, mode) {
+async function checkTap(base, html, mode, target) {
   const page = await browser.newPage({
     viewport: { width: 480, height: 600 },
     hasTouch: true
@@ -36,17 +36,20 @@ async function checkTap(base, html, mode) {
   await page.goto(`${base}/epub-highlight-tap.html`)
   await page.addStyleTag({ content: '.hamster-reader { height: 100%; }' })
   await page.waitForFunction(() => window.readerRegression)
-  await page.evaluate(
-    ({ bytes, text, mode }) =>
-      window.readerRegression.open('epub', bytes, {
+  const dragCalls = await page.evaluateHandle(
+    async ({ bytes, text, mode }) => {
+      const calls = { legacy: 0, handoff: 0 }
+      await window.readerRegression.open('epub', bytes, {
         isEpub: true,
         selectedTool: 'text-selection',
-        onDragHighlight: () => {},
+        onDragHighlight: () => {
+          calls.legacy++
+        },
         ...(mode === 'handoff' && {
           highlightDragHandoff: {
             contract: 'pane-highlight-drag-v1',
             onGesture: () => {
-              throw new Error('A tap must not start a drag handoff')
+              calls.handoff++
             }
           }
         }),
@@ -63,7 +66,9 @@ async function checkTap(base, html, mode) {
             createdAt: 0
           }
         ]
-      }),
+      })
+      return calls
+    },
     { bytes, text, mode }
   )
   const paper = page.locator('.hamster-reader__epub-container')
@@ -106,14 +111,13 @@ async function checkTap(base, html, mode) {
   assert(
     points.text.y >= points.middleTop && points.text.y < points.middleBottom
   )
-  if (mode === 'blank') {
+  if (target === 'blank') {
     await page.touchscreen.tap(points.blank.x, points.blank.y)
     await page.waitForFunction(({ index, page }) => {
       const renderer = document.querySelector('foliate-view')?.renderer
       const chapter = renderer?.getContents()[0]
       return chapter && (chapter.index > index || renderer.page > page)
     }, points)
-    console.log('PASS: tapping blank EPUB space turns the page')
   } else {
     await page.touchscreen.tap(points.text.x, points.text.y)
     await page
@@ -125,11 +129,21 @@ async function checkTap(base, html, mode) {
     })
     assert.deepEqual(position, { index: points.index, page: points.page })
     assert.equal(await paper.getAttribute('aria-busy'), 'false')
-    console.log(
-      `PASS: tapping a saved EPUB highlight opens its menu without turning the page (${mode})`
-    )
   }
+  const calls = await dragCalls.jsonValue()
+  assert.deepEqual(
+    calls,
+    { legacy: 0, handoff: 0 },
+    `Drag callbacks for ${mode} ${target} tap`
+  )
   assert.deepEqual(errors, [])
+  const outcome =
+    target === 'blank'
+      ? 'tapping blank EPUB space turns the page'
+      : 'tapping a saved EPUB highlight opens its menu without turning the page'
+  console.log(
+    `PASS: ${outcome} (${mode}, drag callbacks: legacy=${calls.legacy}, handoff=${calls.handoff})`
+  )
   await page.close()
 }
 
@@ -142,8 +156,10 @@ try {
   )
   browser = await chromium.launch()
   console.log(`Chromium ${browser.version()}`)
-  for (const mode of ['legacy', 'handoff', 'blank'])
-    await checkTap(base, html, mode)
+  for (const mode of ['legacy', 'handoff']) {
+    await checkTap(base, html, mode, 'highlight')
+    await checkTap(base, html, mode, 'blank')
+  }
 } finally {
   await browser?.close()
   await server.close()
