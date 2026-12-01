@@ -13,8 +13,10 @@ import {
   AppState,
   Alert,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View
@@ -26,6 +28,14 @@ import {
 } from 'react-native-webview'
 
 import { READER_BRIDGE_PROTOCOL_VERSION } from '../../../src/bridge/protocol'
+import {
+  OCR_PROTOCOL,
+  ocrRecord,
+  type OcrConfig
+} from '../../../src/bridge/ocrProtocol'
+import { ocrError } from '../../../src/bridge/ocrPage'
+import type { IntermediateText } from '@hamster-note/types'
+import { readerOcrModule } from '../../modules/reader-pdf'
 import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
 import {
   decideReaderNavigation,
@@ -62,6 +72,12 @@ type ReaderWebViewProps = {
   readonly sessionId?: string
   readonly sourceToken?: string
   readonly handoff?: ReaderWebViewHandoff
+  readonly ocr?: OcrConfig
+  readonly onOcrError?: (error: unknown, detail: { pageNumber: number }) => void
+  readonly onOcrTextsChange?: (
+    pageNumber: number,
+    texts: IntermediateText[]
+  ) => void
 }
 
 type HostState = 'loading' | 'connected' | 'error'
@@ -126,7 +142,10 @@ export const ReaderWebView = forwardRef<
     publicationUrl,
     sessionId: providedSessionId,
     sourceToken: providedSourceToken,
-    handoff
+    handoff,
+    ocr,
+    onOcrError,
+    onOcrTextsChange
   },
   ref
 ) {
@@ -135,6 +154,12 @@ export const ReaderWebView = forwardRef<
   const handoffRef = useRef(handoff)
   handoffRef.current = handoff
   const openedRef = useRef(false)
+  const androidPdf = Platform.OS === 'android' && record.format === 'pdf'
+  const [internalOcr, setInternalOcr] = useState(false)
+  const [ocrNegotiated, setOcrNegotiated] = useState(false)
+  const ocrConfig = ocr ?? internalOcr
+  const ocrProps = useRef({ ocrConfig, onOcrTextsChange, onOcrError })
+  ocrProps.current = { ocrConfig, onOcrTextsChange, onOcrError }
   const [generation, setGeneration] = useState(0)
   const [state, setState] = useState<HostState>('loading')
   const [statusText, setStatusText] = useState('正在加载阅读资源…')
@@ -200,6 +225,28 @@ export const ReaderWebView = forwardRef<
         fileUrl: publicationUrl
       },
       confirmedSnapshot: record.snapshot,
+      ocr: androidPdf
+        ? {
+            config: ocrProps.current.ocrConfig,
+            recognize: readerOcrModule?.recognizePage
+              ? (image) =>
+                  readerOcrModule?.recognizePage?.(image) ??
+                  Promise.reject(ocrError('OCR_UNAVAILABLE'))
+              : undefined,
+            onEvent: (event) => {
+              const writer = handoffRef.current
+              if (writer && !writer.canWrite(writer.identity)) return
+              const callbacks = ocrProps.current
+              if (event.kind === 'texts')
+                callbacks.onOcrTextsChange?.(event.pageNumber, event.texts)
+              else
+                callbacks.onOcrError?.(ocrError(event.error.code), {
+                  pageNumber: event.pageNumber
+                })
+            },
+            onDiagnostic: (event) => console.info('reader-ocr', event)
+          }
+        : undefined,
       persist: (snapshot, previous) => {
         const fence = () => {
           const current = handoffRef.current
@@ -210,6 +257,10 @@ export const ReaderWebView = forwardRef<
           : store.saveSnapshot(record.fileId, snapshot, fence)
       },
       sendToWeb: (message) => {
+        if (androidPdf && message.type === 'open')
+          setOcrNegotiated(
+            ocrRecord(message.payload)?.ocrProtocol === OCR_PROTOCOL
+          )
         webRef.current?.postMessage(JSON.stringify(message))
       }
     })
@@ -218,7 +269,11 @@ export const ReaderWebView = forwardRef<
       session.dispose()
       sessionRef.current = null
     }
-  }, [record, sessionId, sourceToken, store, publicationUrl])
+  }, [record, sessionId, sourceToken, store, publicationUrl, androidPdf])
+
+  useEffect(() => {
+    sessionRef.current?.configureOcr(ocrConfig)
+  }, [ocrConfig])
 
   // WebView 每次（重）加载都只重置握手状态与超时；会话保持不变。
   useEffect(() => {
@@ -255,9 +310,10 @@ export const ReaderWebView = forwardRef<
       } catch {
         ready = false
       }
-      const pending = sessionRef.current?.handleRawMessage(raw)
-      if (!pending) return
-      const outcome = await pending
+      const session = sessionRef.current
+      if (!session) return
+      const outcome = await session.handleRawMessage(raw)
+      if (session !== sessionRef.current || outcome.background) return
       if (outcome.accepted) {
         openedRef.current = true
         setState('connected')
@@ -292,6 +348,8 @@ export const ReaderWebView = forwardRef<
   )
 
   const retry = (): void => {
+    sessionRef.current?.resetOcr()
+    setOcrNegotiated(false)
     setHostError(null)
     setGeneration((current) => current + 1)
     setState('loading')
@@ -299,6 +357,7 @@ export const ReaderWebView = forwardRef<
   }
 
   const reportHostError = (eventType: string, description: string): void => {
+    sessionRef.current?.resetOcr()
     const diagnostic = `${eventType}: ${description}`
     console.error('Reader WebView host error', diagnostic)
     setHostError(diagnostic)
@@ -320,6 +379,19 @@ export const ReaderWebView = forwardRef<
         </View>
       ) : (
         <>
+          {ocrNegotiated &&
+          state === 'connected' &&
+          hostError === null &&
+          ocr === undefined ? (
+            <View style={styles.ocrControl}>
+              <Text>OCR</Text>
+              <Switch
+                accessibilityLabel='OCR'
+                value={internalOcr}
+                onValueChange={setInternalOcr}
+              />
+            </View>
+          ) : null}
           <WebView
             ref={webRef}
             key={`${record.fileId}-${generation}`}
@@ -416,6 +488,12 @@ export const ReaderWebView = forwardRef<
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f5f3ee' },
   webview: { flex: 1, backgroundColor: 'transparent' },
+  ocrControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 12
+  },
   overlay: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',

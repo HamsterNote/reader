@@ -46,3 +46,6 @@ body {
   z-index: 20;
   font-size: 20px;
 }
+#reader[data-host-ocr] [data-testid='tool-bottom-bar-ocr'] {
+  display: none;
+}

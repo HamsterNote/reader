@@ -12,25 +12,44 @@ import {
 } from './ocrImage'
 
 export type OcrText = Pick<IntermediateText, 'id' | 'content' | 'polygon'>
+const nativeTextSize = new WeakMap<
+  IntermediateText,
+  { width: number; height: number }
+>()
 
-export function normalizeOcrText(value: unknown): OcrText | null {
-  if (typeof value !== 'object' || value === null) return null
+/** PDF.js text spans consume page pixels. The provider contract uses unit coordinates. */
+export function projectNativeOcrText(text: IntermediateText): IntermediateText {
+  const size = nativeTextSize.get(text)
+  if (!size) return text
+  const polygon = text.polygon.map(([x, y]) => [
+    x * size.width,
+    y * size.height
+  ]) as IntermediateText['polygon']
+  return new IntermediateText({ ...text, polygon })
+}
+
+export function isOcrText(value: unknown): value is OcrText {
+  if (typeof value !== 'object' || value === null) return false
   const { id, content, polygon } = value as Partial<OcrText>
-  if (
-    typeof id !== 'string' ||
-    !id ||
-    typeof content !== 'string' ||
-    !content.trim() ||
-    !Array.isArray(polygon) ||
-    polygon.length !== 4 ||
-    !polygon.every(
+  return (
+    typeof id === 'string' &&
+    id.length > 0 &&
+    typeof content === 'string' &&
+    content.trim().length > 0 &&
+    Array.isArray(polygon) &&
+    polygon.length === 4 &&
+    polygon.every(
       (point) =>
         Array.isArray(point) &&
         point.length === 2 &&
         point.every(Number.isFinite)
     )
   )
-    return null
+}
+
+export function normalizeOcrText(value: unknown): OcrText | null {
+  if (!isOcrText(value)) return null
+  const { id, content, polygon } = value
   const xs = polygon.map(([x]) => Math.min(1, Math.max(0, x)))
   const ys = polygon.map(([, y]) => Math.min(1, Math.max(0, y)))
   const left = Math.min(...xs)
@@ -68,23 +87,23 @@ export function createOcrPageProvider(
       while (ids.has(id)) id += ':' + index
       ids.add(id)
       const lineHeight = (text.polygon[2][1] - text.polygon[0][1]) * size.height
-      return [
-        new IntermediateText({
-          ...text,
-          id,
-          lineHeight,
-          fontSize: lineHeight,
-          ascent: 1,
-          descent: 0,
-          fontFamily: 'sans-serif',
-          fontWeight: 400,
-          italic: false,
-          color: '#000',
-          dir: TextDir.LTR,
-          skew: 0,
-          isEOL: true
-        })
-      ]
+      const block = new IntermediateText({
+        ...text,
+        id,
+        lineHeight,
+        fontSize: lineHeight,
+        ascent: 1,
+        descent: 0,
+        fontFamily: 'sans-serif',
+        fontWeight: 400,
+        italic: false,
+        color: '#000',
+        dir: TextDir.LTR,
+        skew: 0,
+        isEOL: true
+      })
+      nativeTextSize.set(block, size)
+      return [block]
     })
     if (!content.length) throw ocrError('OCR_NO_TEXT')
     return new IntermediatePage({ id: 'ocr-page', number: 1, ...size, content })

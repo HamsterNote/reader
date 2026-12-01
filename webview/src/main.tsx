@@ -27,6 +27,11 @@ import type {
   BridgeRestorePayload
 } from '../../src/bridge/protocol'
 import type { ReaderEngineSource } from '../../src/types/engineSource'
+import {
+  OCR_PROTOCOL,
+  parseOcrConfig,
+  type OcrConfig
+} from '../../src/bridge/ocrProtocol'
 import '../../src/styles/index.scss'
 import './reader.css'
 
@@ -153,12 +158,16 @@ if (window.__READER_NATIVE_PDF__) {
   let generation = 0
   let descriptor: BridgeOpenPayload | null = null
   let snapshot: BridgeRestorePayload | null = null
+  let ocr: OcrConfig | undefined
+  let ocrSuspended = false
+  let renderActive: (() => void) | undefined
   let opened: Awaited<ReturnType<typeof prepareReaderDocument>> | null = null
   let worker: Worker | null = null
   let work: Promise<void> = Promise.resolve()
   const engineDisposals: Promise<void>[] = []
 
   async function release() {
+    renderActive = undefined
     flushSync(() => root.render(null))
     const previous = opened
     const previousWorker = worker
@@ -223,27 +232,38 @@ if (window.__READER_NATIVE_PDF__) {
       const initial = restoreReaderSnapshot(restored.data, restored.progress)
       await commitMigratedAnnotations(initial)
       if (token !== generation) return
-      root.render(
-        <ReaderRootErrorBoundary key={`${document.fileId}:${token}`}>
-          <ReaderSurface
-            onEngineReady={() => {
-              if (token === generation && activeSessionId !== host?.sessionId)
-                bridge?.reportDocumentReady()
-            }}
-            onEngineError={(error) => {
-              if (token === generation) bridge?.reportEngineFailure(error)
-            }}
-            onEngineDisposal={(completion) => engineDisposals.push(completion)}
-            progressRef={readerProgress}
-            source={documentHandle.source}
-            document={documentHandle.document}
-            initial={initial}
-            onChange={(data) => {
-              if (token === generation) bridge?.sendChange(data)
-            }}
-          />
-        </ReaderRootErrorBoundary>
-      )
+      renderActive = () => {
+        if (token !== generation) return
+        root.render(
+          <ReaderRootErrorBoundary key={`${document.fileId}:${token}`}>
+            <ReaderSurface
+              onEngineReady={() => {
+                if (token === generation && activeSessionId !== host?.sessionId)
+                  bridge?.reportDocumentReady()
+              }}
+              onEngineError={(error) => {
+                if (token === generation) bridge?.reportEngineFailure(error)
+              }}
+              onEngineDisposal={(completion) =>
+                engineDisposals.push(completion)
+              }
+              progressRef={readerProgress}
+              source={documentHandle.source}
+              document={documentHandle.document}
+              initial={initial}
+              ocr={ocrSuspended ? undefined : ocr}
+              extraOCR={bridge?.getOcrProvider()}
+              onOcrEvent={(event) => {
+                if (token === generation) bridge?.sendOcrEvent(event)
+              }}
+              onChange={(data) => {
+                if (token === generation) bridge?.sendChange(data)
+              }}
+            />
+          </ReaderRootErrorBoundary>
+        )
+      }
+      renderActive()
     } catch (error) {
       await release().catch(() => undefined)
       if (token !== generation) return
@@ -277,8 +297,23 @@ if (window.__READER_NATIVE_PDF__) {
           sourceToken: host.sourceToken,
           post: (raw) => post(raw),
           onOpen: (payload) => {
+            generation++
             descriptor = payload
             snapshot = null
+            rootElement?.toggleAttribute(
+              'data-host-ocr',
+              payload?.ocrProtocol === OCR_PROTOCOL &&
+                payload.document?.format === 'pdf'
+            )
+            ocr =
+              payload?.document?.format === 'pdf' &&
+              payload.ocrProtocol === OCR_PROTOCOL
+                ? parseOcrConfig(payload.ocr)
+                : undefined
+          },
+          onOcrConfig: (config) => {
+            ocr = config
+            flushSync(() => renderActive?.())
           },
           onRestore: (payload) => {
             snapshot = payload
@@ -293,6 +328,8 @@ if (window.__READER_NATIVE_PDF__) {
           onDrainingChange: (draining) => {
             // 关闭冲刷期间冻结输入；恢复（resume）时解除。
             setClosingShield(draining)
+            ocrSuspended = draining
+            flushSync(() => renderActive?.())
           },
           onQuiesce: async (report) => {
             await waitForInputQuiesce()

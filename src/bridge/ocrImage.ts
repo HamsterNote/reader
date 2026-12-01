@@ -15,7 +15,9 @@ export function isOcrBase64(value: string): boolean {
   return value.length > 0 && value.length % 4 === 0 && BASE64.test(value)
 }
 
-export function inspectOcrPng(base64: string):
+export function inspectOcrPng(
+  base64: string
+):
   | { width: number; height: number }
   | { code: 'OCR_INVALID_REQUEST' | 'OCR_INPUT_TOO_LARGE' } {
   const bytes =

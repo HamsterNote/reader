@@ -22,7 +22,11 @@ import {
 import { WebView } from 'react-native-webview'
 import { randomUUID } from 'expo-crypto'
 import * as FileSystem from 'expo-file-system/legacy'
-import { ReaderPdfView, readerPdfModule } from '../../modules/reader-pdf'
+import {
+  ReaderPdfView,
+  readerPdfModule,
+  readerVisionProvider
+} from '../../modules/reader-pdf'
 import type {
   HostDocumentRecord,
   ReaderDataStore
@@ -80,7 +84,7 @@ import type {
 import {
   fetchOcrContent,
   prefixOcrTextIds
-} from '../../../src/components/IntermediateDocumentViewer/ocrContent'
+} from '../../../src/components/IntermediateDocumentViewer/ocrContent.ios'
 import {
   canRetryNativeOcrPage,
   nativeCanonicalPageFromOcr,
@@ -1606,7 +1610,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     }
     const ocrRuntime: NativeOcrRuntime = {
       fileId: record.fileId,
-      extraOCR,
+      extraOCR: extraOCR ?? readerVisionProvider,
       pageMetrics: pageMetrics.current,
       canonicalDelivery,
       enqueue,

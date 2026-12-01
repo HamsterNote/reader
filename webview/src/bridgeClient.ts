@@ -18,6 +18,16 @@ import {
   type BridgeRestorePayload
 } from '../../src/bridge/protocol'
 import { READER_BRIDGE_SOURCE_TOKEN_FIELD } from '../../src/host/bridgeTransport'
+import {
+  OCR_LOCALE,
+  OCR_PROTOCOL,
+  ocrRecord,
+  parseOcrConfig,
+  type OcrConfig,
+  type OcrEvent
+} from '../../src/bridge/ocrProtocol'
+import type { ReaderExtraOcr } from '../../src/types/readerOcr'
+import { createOcrBridgeClient } from './ocrBridgeClient'
 
 export type WebBridgeTimers = {
   readonly setTimeout: (callback: () => void, ms: number) => unknown
@@ -38,6 +48,7 @@ export type WebBridgeOptions = {
   readonly retryTimeoutMs?: number
   readonly timers?: WebBridgeTimers
   readonly onOpen?: (payload: BridgeOpenPayload) => void
+  readonly onOcrConfig?: (ocr: OcrConfig | undefined) => void
   readonly onRestore?: (payload: BridgeRestorePayload) => void
   readonly onError?: (payload: BridgeErrorPayload) => void
   readonly onDispose?: () => void
@@ -56,6 +67,8 @@ export type WebBridgeOptions = {
 }
 
 export type WebBridgeClient = {
+  readonly getOcrProvider: () => ReaderExtraOcr | undefined
+  readonly sendOcrEvent: (event: OcrEvent) => void
   readonly start: () => void
   readonly handleMessage: (raw: unknown) => void
   readonly reportDocumentReady: () => void
@@ -124,6 +137,8 @@ export function createWebBridgeClient(
   let draining = false
   let drainGeneration = 0
   let quiescedWhileFrozen = false
+  let ocrNegotiated = false
+  let ocrAvailable = false
 
   const setDraining = (value: boolean): void => {
     if (draining === value) return
@@ -231,6 +246,8 @@ export function createWebBridgeClient(
     }
   }
 
+  const ocr = createOcrBridgeClient(timers, buildMessage, post)
+
   const clearRetry = (): void => {
     if (retryHandle !== undefined) {
       timers.clearTimeout(retryHandle)
@@ -289,7 +306,7 @@ export function createWebBridgeClient(
   const start = (): void => {
     if (started || closed) return
     started = true
-    post(buildMessage('ready', {}))
+    post(buildMessage('ready', { ocrProtocol: OCR_PROTOCOL }))
   }
 
   const resync = (): void => {
@@ -298,7 +315,10 @@ export function createWebBridgeClient(
     inFlight = null
     revision = null
     started = true
-    post(buildMessage('ready', {}))
+    ocr.cancel()
+    ocrNegotiated = false
+    ocrAvailable = false
+    post(buildMessage('ready', { ocrProtocol: OCR_PROTOCOL }))
   }
 
   const handleMessage = (raw: unknown): void => {
@@ -310,7 +330,31 @@ export function createWebBridgeClient(
 
     switch (message.type) {
       case 'open': {
-        options.onOpen?.(message.payload as BridgeOpenPayload)
+        const payload = message.payload as BridgeOpenPayload
+        ocrNegotiated =
+          payload?.document?.format === 'pdf' &&
+          payload.ocrProtocol === OCR_PROTOCOL
+        ocrAvailable =
+          ocrNegotiated &&
+          payload.nativeOcr?.protocol === OCR_PROTOCOL &&
+          payload.nativeOcr.locale === OCR_LOCALE
+        options.onOpen?.(payload)
+        ocr.cancel()
+        break
+      }
+      case 'ocr-response': {
+        if (ocrAvailable) ocr.receive(message)
+        break
+      }
+      case 'ocr-config': {
+        const payload = ocrRecord(message.payload)
+        if (ocrNegotiated && payload) {
+          const config = parseOcrConfig(payload.ocr)
+          if (payload.ocr === undefined || config !== undefined) {
+            options.onOcrConfig?.(config)
+            ocr.cancel()
+          }
+        }
         break
       }
       case 'restore': {
@@ -341,6 +385,7 @@ export function createWebBridgeClient(
           const token = ++drainGeneration
           const retry = draining
           setDraining(true)
+          ocr.cancel()
           const report = (stage: BridgeDrainStage) => {
             if (!command.drainStatus || closed || token !== drainGeneration)
               return
@@ -407,6 +452,7 @@ export function createWebBridgeClient(
       }
       case 'dispose': {
         closed = true
+        ocr.cancel()
         clearRetry()
         pendingChange = null
         pendingProgress = null
@@ -422,6 +468,11 @@ export function createWebBridgeClient(
   }
 
   return {
+    getOcrProvider: () => (ocrAvailable ? ocr.provider : undefined),
+    sendOcrEvent: (event) => {
+      if (ocrNegotiated && !closed && !draining)
+        post(buildMessage('ocr-event', event))
+    },
     start,
     reportDocumentReady: () => {
       if (!closed) post(buildMessage('document-ready', {}))
@@ -446,6 +497,7 @@ export function createWebBridgeClient(
     resync,
     dispose: () => {
       closed = true
+      ocr.cancel()
       clearRetry()
       pendingChange = null
       pendingProgress = null
