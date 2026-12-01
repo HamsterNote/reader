@@ -1,4 +1,5 @@
 import type { IntermediateText } from '@hamster-note/types'
+import { projectNormalizedOcrBlock } from '../bridge/ocrPage'
 import { IntermediateDocumentPageContent } from '../components/IntermediateDocumentViewer/IntermediateDocumentPageContent'
 import type { PageViewport } from './pdfjsRuntime'
 
@@ -26,7 +27,11 @@ export function PdfOcrTextLayer({
   const [yx, yy] = project(0, 1)
   const offsets = new Map<IntermediateText, number>()
   const displayed = texts.map((text) => ({
-    ...text,
+    ...projectNormalizedOcrBlock(
+      text,
+      scaleOneViewport.width,
+      scaleOneViewport.height
+    ),
     color: debug ? 'rgba(0, 0, 0, 0.5)' : 'transparent'
   }))
   for (const text of displayed) {

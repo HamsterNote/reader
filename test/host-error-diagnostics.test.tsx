@@ -64,7 +64,10 @@ vi.mock('react-native-webview', async () => {
 })
 
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'test-id' }))
-vi.mock('../app/modules/reader-pdf', () => ({ readerOcrModule: null }))
+vi.mock('../app/modules/reader-pdf', () => ({
+  readerOcrModule: null,
+  readerPdfModule: null
+}))
 vi.mock('../src/host/readerHostSession', () => ({
   createReaderHostSession: () => ({
     configureOcr: vi.fn(),

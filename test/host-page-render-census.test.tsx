@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReaderWebView } from '../app/src/components/ReaderWebView'
 import type { ReaderWebViewHandle } from '../app/src/components/ReaderWebView'
+import type { HostOcrOptions } from '../src/host/readerHostOcr'
 import {
   pageRenderCensusReply,
   pageRenderCensusRequest,
@@ -15,6 +16,8 @@ import {
 const host = vi.hoisted(() => ({
   props: {} as WebViewProps,
   postMessage: vi.fn(),
+  recognizePage: vi.fn(async (_base64: string) => []),
+  createSession: vi.fn<(options: { ocr?: HostOcrOptions }) => void>(),
   handleRawMessage: vi.fn(async () => ({ accepted: true }))
 }))
 
@@ -47,13 +50,19 @@ vi.mock('react-native-webview', async () => {
   }
 })
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'census-test-id' }))
-vi.mock('../app/modules/reader-pdf', () => ({ readerOcrModule: null }))
+vi.mock('../app/modules/reader-pdf', () => ({
+  readerOcrModule: null,
+  readerPdfModule: { recognizePage: host.recognizePage }
+}))
 vi.mock('../src/host/readerHostSession', () => ({
-  createReaderHostSession: () => ({
-    configureOcr: vi.fn(),
-    handleRawMessage: host.handleRawMessage,
-    dispose: vi.fn()
-  })
+  createReaderHostSession: (options: { ocr?: HostOcrOptions }) => {
+    host.createSession(options)
+    return {
+      configureOcr: vi.fn(),
+      handleRawMessage: host.handleRawMessage,
+      dispose: vi.fn()
+    }
+  }
 }))
 
 const record = {
@@ -80,9 +89,38 @@ beforeEach(() => {
   resetPageRenderCensus()
   host.postMessage.mockClear()
   host.handleRawMessage.mockClear()
+  host.createSession.mockClear()
+  host.recognizePage.mockClear()
   vi.stubGlobal('__DEV__', true)
   vi.spyOn(console, 'info').mockImplementation(() => undefined)
 })
+
+it.each(['pdf', 'epub'] as const)(
+  'selects Vision only for iOS WebView PDFs (%s)',
+  async (format) => {
+    render(
+      <ReaderWebView
+        record={{ ...record, format }}
+        store={{} as never}
+        entryUrl='file:///session/index.html'
+        baseUrl='file:///session/'
+        publicationUrl={`file:///session/publication.${format}`}
+        ocr={{ enabled: true, pages: [1] }}
+      />
+    )
+    const options = host.createSession.mock.lastCall?.[0].ocr
+    if (format === 'epub') {
+      expect(options).toBeUndefined()
+      return
+    }
+    expect(options).toMatchObject({
+      engine: 'vision',
+      config: { enabled: true, pages: [1] }
+    })
+    await expect(options?.recognize?.('page-png')).resolves.toEqual([])
+    expect(host.recognizePage).toHaveBeenCalledExactlyOnceWith('page-png')
+  }
+)
 
 afterEach(() => {
   cleanup()

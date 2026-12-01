@@ -17,19 +17,20 @@
 - Android 在该 Expo module 注册 `android` 平台和 Kotlin 识别入口，保留 Apple 注册，按平台隔离 iOS PDF API 与 Android OCR API。使用 `com.google.mlkit:text-recognition-chinese` bundled 识别器，支持中文与拉丁字符混排，APK 首次离线运行即可使用。基于正向位图的实际宽高，把像素矩形四角按 x/width、y/height 归一化。识别在非 UI 工作线程执行，释放位图和识别资源。平台代码拒绝无法获得有效尺寸的图片。
 - 两端 adapter 使用稳定的页内 ID 与原图坐标，按同一固定四角顺序（左上、右上、右下、左下）返回文字。边缘微小舍入偏差裁至 `[0,1]`，无效或退化的文字框不进入结果。把普通 JSON 文字块包装成现有类型可消费的 `IntermediatePage.getContent()`，复用现有源页 ID 前缀。iOS 沿用 `nativeCanonicalPageFromOcr` 与现有交付，Android 使用现有 PDF.js OCR 文字层，同一 canonical 转换在契约测试覆盖两端。
 
-### Android 能力协商、开关与结果回传
+### PDF WebView 能力协商、开关与结果回传
 
-- 新 WebView 的 v1 `ready.payload` 附带 `ocrProtocol: 1`。Android 宿主收到后为活跃 PDF 会话在 `open.payload` 附带 `ocrProtocol: 1` 和现有形状的 `ocr?: boolean | { enabled?: boolean, pages?: number[] }`。只有 bundled 模块可用时才附带 `nativeOcr: { protocol: 1, locale: 'multilingual' }`。缺少 `nativeOcr` 时，`ReaderSurface` 的 `extraOCR` 为 `undefined`，启用的 OCR 仍可走 image-parser。运行时使用独立下行 `ocr-config` 消息（`payload: { ocr }`），只发给协商过 `ocrProtocol: 1` 的 WebView，更新配置无需重开文档。Android PDF 路径在宿主接通 OCR 开关，沿用当前关闭默认值和页范围语义。任何当前请求失败走现有错误回调。
-- Web 继续通过 Reader 的 `onOcrTextsChange(pageNumber, texts)` 接收页码及文本，合并到当前文件快照的 `readerData.ocrTexts`（保留其他页的最新数据），从快照恢复后作为 `ocrTexts` 输入。持久化沿用 `change/ack`、会话写权及快照合并规则。OCR RPC 不参与存储 revision，也不直接写入。对有 RN 监听者的 Android 宿主，新增 Web→RN `ocr-event`，payload 为 `{ kind: 'texts', pageNumber, texts }` 或 `{ kind: 'error', pageNumber, error }`。事件 ID 去重，页码为 1 起始的原页码，按现有回调签名交付一次。成功回调代表识别完成，保存确认仍以 `ack` 为准。启停、换书、重载或失去会话后清理旧任务，事件不得触发文档故障重载。
+- `ReaderWebView` 只为 PDF 接入 OCR 桥。iOS WebView PDF 绘制路径（包括原生 PDF 的 Web 比较入口）复用 `ReaderPdf.recognizePage`，Android 继续调用 `ReaderOcr.recognizePage`。
+- 新 WebView 的 v1 `ready.payload` 附带 `ocrProtocol: 1` 和 `ocrEngines: ['mlkit-chinese-bundled', 'vision']`。收到后，宿主为活跃 PDF 会话在 `open.payload` 附带 `ocrProtocol: 1` 和 `ocr?: boolean | { enabled?: boolean, pages?: number[] }`。模块可用且 WebView 支持该引擎时附带 `nativeOcr: { protocol: 1, locale: 'multilingual', engine }`。旧 v1 `ready` 省略 `ocrEngines` 时只兼容 ML Kit，旧 `open.nativeOcr` 省略 `engine` 时也按 ML Kit 处理。缺少可用 `nativeOcr` 时，`ReaderSurface` 的 `extraOCR` 为 `undefined`，启用的 OCR 可走 image-parser。下行 `ocr-config`（`payload: { ocr }`）只发给协商过 `ocrProtocol: 1` 的 WebView。宿主沿用 OCR 关闭默认值和页范围语义。当前请求失败走现有错误回调。
+- Web 继续通过 Reader 的 `onOcrTextsChange(pageNumber, texts)` 接收页码及文本，合并到当前文件快照的 `readerData.ocrTexts`（保留其他页的最新数据），从快照恢复后作为 `ocrTexts` 输入。Vision 结果保持归一化坐标并携带 `ocrNormalized: true`，WebView 仅在绘制 OCR 文字层时将其投影为页面坐标。iOS WebView 也识别旧原生 PDF 缓存里未标记的归一化框。持久化沿用 `change/ack`、会话写权及快照合并规则。OCR RPC 不参与存储 revision，也不直接写入。Web→RN `ocr-event` 的 payload 为 `{ kind: 'texts', pageNumber, texts }` 或 `{ kind: 'error', pageNumber, error }`。事件 ID 去重，页码为 1 起始的原页码，按现有回调签名交付一次。成功回调代表识别完成，保存确认仍以 `ack` 为准。启停、换书、重载或失去会话后清理旧任务，事件不得触发文档故障重载。
 
-### Android OCR 协议 v1
+### WebView OCR 协议 v1
 
 复用传输包络 `{ version: 1, sessionId, requestId, type, payload }`，Web→RN 仍附带由宿主注入的 `sourceToken`，两端校验方向、当前 PDF 会话及消息结构。每次识别使用当前 Web 上下文唯一的请求 ID，所有分片与最终响应使用同一个 ID。OCR 消息与现有 `change/ack` 队列独立。
 
 | 方向与类型 | payload | 行为 |
 | --- | --- | --- |
 | Web→RN `ocr-request` | `{ mimeType: 'image/png', locale: 'multilingual', chunkIndex: number, chunkCount: number, imageBase64: string }` | 去除 data URL 前缀。即便单片也提供从 0 开始的索引与总片数，同一 ID 元数据一致。宿主在所有有效片到齐后识别一次。 |
-| RN→Web `ocr-response` 成功 | `{ ok: true, engine: 'mlkit-chinese-bundled', locale: 'multilingual', texts: [{ id, content, polygon }] }` | 与原请求的 `sessionId/requestId` 对应，`texts: []` 表示未识别出文字。Reader adapter 将空结果作为 `OCR_NO_TEXT`，不持久化空集合。 |
+| RN→Web `ocr-response` 成功 | `{ ok: true, engine: 'mlkit-chinese-bundled' \| 'vision', locale: 'multilingual', texts: [{ id, content, polygon }] }` | 与原请求的 `sessionId/requestId` 和协商好的引擎对应。Reader adapter 将 `texts: []` 作为 `OCR_NO_TEXT`，不持久化空集合。 |
 | RN→Web `ocr-response` 失败 | `{ ok: false, error: { code, message } }` | 带原会话和请求 ID。错误消息面向调用方且不含图片、文件路径或来源令牌。 |
 | Web→RN `ocr-cancel` | `{}` | 使用原请求 ID。宿主丢弃未拼完输入，停止可取消的识别；无法取消的原生完成结果直接丢弃。幂等。 |
 
@@ -57,4 +58,4 @@
 
 ## Migration Plan
 
-宿主与 WebView 资源在同一应用构建交付。可选能力字段兼容旧宿主，Android 未协商时仍走默认 OCR。复用当前文件快照和现有 OCR 文本字段，无存储迁移。回滚随宿主和资源包同版本回退，保留已确认的快照。
+宿主 JS 与 WebView 资源配套交付。可选能力字段兼容旧宿主，未协商原生能力时仍走默认 OCR。复用当前文件快照和现有 OCR 文本字段，无存储迁移。回滚随宿主和资源包同版本回退，保留已确认的快照。

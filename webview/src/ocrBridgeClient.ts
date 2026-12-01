@@ -6,12 +6,13 @@ import {
   type OcrText
 } from '../../src/bridge/ocrPage'
 import {
-  OCR_ENGINE,
   OCR_LOCALE,
   OCR_TIMEOUT_MS,
+  VISION_OCR_ENGINE,
   ocrRecord,
   parseOcrFailure,
-  type OcrChunk
+  type OcrChunk,
+  type OcrEngine
 } from '../../src/bridge/ocrProtocol'
 import type { BridgeMessage } from '../../src/bridge/protocol'
 import type { WebBridgeTimers } from './bridgeClient'
@@ -19,11 +20,13 @@ import type { WebBridgeTimers } from './bridgeClient'
 export function createOcrBridgeClient(
   timers: WebBridgeTimers,
   build: (type: 'ocr-request', payload: OcrChunk) => BridgeMessage,
-  post: (message: BridgeMessage) => void
+  post: (message: BridgeMessage) => void,
+  getEngine: () => OcrEngine | undefined
 ) {
   let active:
     | {
         message: BridgeMessage
+        engine: OcrEngine
         timer: unknown
         resolve: (texts: OcrText[]) => void
         reject: (error: Error) => void
@@ -45,43 +48,49 @@ export function createOcrBridgeClient(
   }
 
   return {
-    provider: createOcrPageProvider((base64) => {
-      if (active) return Promise.reject(ocrError('OCR_BUSY'))
-      return new Promise((resolve, reject) => {
-        const chunkCount = Math.ceil(base64.length / OCR_CHUNK_SIZE)
-        const chunk = (chunkIndex: number): OcrChunk => ({
-          mimeType: 'image/png',
-          locale: OCR_LOCALE,
-          chunkIndex,
-          chunkCount,
-          imageBase64: base64.slice(
-            chunkIndex * OCR_CHUNK_SIZE,
-            (chunkIndex + 1) * OCR_CHUNK_SIZE
-          )
+    provider: createOcrPageProvider(
+      (base64) => {
+        if (active) return Promise.reject(ocrError('OCR_BUSY'))
+        const engine = getEngine()
+        if (!engine) return Promise.reject(ocrError('OCR_UNAVAILABLE'))
+        return new Promise((resolve, reject) => {
+          const chunkCount = Math.ceil(base64.length / OCR_CHUNK_SIZE)
+          const chunk = (chunkIndex: number): OcrChunk => ({
+            mimeType: 'image/png',
+            locale: OCR_LOCALE,
+            chunkIndex,
+            chunkCount,
+            imageBase64: base64.slice(
+              chunkIndex * OCR_CHUNK_SIZE,
+              (chunkIndex + 1) * OCR_CHUNK_SIZE
+            )
+          })
+          const message = build('ocr-request', chunk(0))
+          active = {
+            message,
+            engine,
+            resolve,
+            reject,
+            timer: timers.setTimeout(
+              () => cancel(ocrError('OCR_TIMEOUT')),
+              OCR_TIMEOUT_MS
+            )
+          }
+          try {
+            post(message)
+            for (
+              let index = 1;
+              active?.message === message && index < chunkCount;
+              index++
+            )
+              post({ ...message, payload: chunk(index) })
+          } catch {
+            cancel(ocrError('OCR_UNAVAILABLE'))
+          }
         })
-        const message = build('ocr-request', chunk(0))
-        active = {
-          message,
-          resolve,
-          reject,
-          timer: timers.setTimeout(
-            () => cancel(ocrError('OCR_TIMEOUT')),
-            OCR_TIMEOUT_MS
-          )
-        }
-        try {
-          post(message)
-          for (
-            let index = 1;
-            active?.message === message && index < chunkCount;
-            index++
-          )
-            post({ ...message, payload: chunk(index) })
-        } catch {
-          cancel(ocrError('OCR_UNAVAILABLE'))
-        }
-      })
-    }),
+      },
+      () => getEngine() === VISION_OCR_ENGINE
+    ),
     cancel: () => cancel(new DOMException('OCR was cancelled.', 'AbortError')),
     receive: (message: BridgeMessage) => {
       if (active?.message.requestId !== message.requestId) return
@@ -90,7 +99,7 @@ export function createOcrBridgeClient(
       const payload = ocrRecord(message.payload)
       if (
         payload?.ok === true &&
-        payload.engine === OCR_ENGINE &&
+        payload.engine === request.engine &&
         payload.locale === OCR_LOCALE &&
         Array.isArray(payload.texts) &&
         payload.texts.every(normalizeOcrText)

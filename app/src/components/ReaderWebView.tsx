@@ -33,13 +33,15 @@ import {
   READER_HOST_READY_EVENT
 } from '../../../src/bridge/protocol'
 import {
+  OCR_ENGINE,
   OCR_PROTOCOL,
+  VISION_OCR_ENGINE,
   ocrRecord,
   type OcrConfig
 } from '../../../src/bridge/ocrProtocol'
 import { ocrError } from '../../../src/bridge/ocrPage'
 import type { IntermediateText } from '@hamster-note/types'
-import { readerOcrModule } from '../../modules/reader-pdf'
+import { readerOcrModule, readerPdfModule } from '../../modules/reader-pdf'
 import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
 import {
   decideReaderNavigation,
@@ -159,7 +161,14 @@ export const ReaderWebView = forwardRef<
   handoffRef.current = handoff
   const openedRef = useRef(false)
   const android = Platform.OS === 'android'
-  const androidPdf = android && record.format === 'pdf'
+  const ocrEngine =
+    record.format === 'pdf'
+      ? android
+        ? OCR_ENGINE
+        : Platform.OS === 'ios'
+          ? VISION_OCR_ENGINE
+          : undefined
+      : undefined
   const [internalOcr, setInternalOcr] = useState(false)
   const [ocrNegotiated, setOcrNegotiated] = useState(false)
   const ocrConfig = ocr ?? internalOcr
@@ -222,6 +231,8 @@ export const ReaderWebView = forwardRef<
   useEffect(() => {
     // 新快照键损坏：不建立会话、不渲染阅读器，也不允许任何保存覆盖原件。
     if (record.snapshotError !== undefined) return
+    const ocrModule =
+      ocrEngine === VISION_OCR_ENGINE ? readerPdfModule : readerOcrModule
     const session = createReaderHostSession({
       sessionId,
       sourceToken,
@@ -231,14 +242,11 @@ export const ReaderWebView = forwardRef<
         fileUrl: publicationUrl
       },
       confirmedSnapshot: record.snapshot,
-      ocr: androidPdf
+      ocr: ocrEngine
         ? {
+            engine: ocrEngine,
             config: ocrProps.current.ocrConfig,
-            recognize: readerOcrModule?.recognizePage
-              ? (image) =>
-                  readerOcrModule?.recognizePage?.(image) ??
-                  Promise.reject(ocrError('OCR_UNAVAILABLE'))
-              : undefined,
+            recognize: ocrModule?.recognizePage?.bind(ocrModule),
             onEvent: (event) => {
               const writer = handoffRef.current
               if (writer && !writer.canWrite(writer.identity)) return
@@ -263,7 +271,7 @@ export const ReaderWebView = forwardRef<
           : store.saveSnapshot(record.fileId, snapshot, fence)
       },
       sendToWeb: (message) => {
-        if (androidPdf && message.type === 'open')
+        if (ocrEngine && message.type === 'open')
           setOcrNegotiated(
             ocrRecord(message.payload)?.ocrProtocol === OCR_PROTOCOL
           )
@@ -275,7 +283,7 @@ export const ReaderWebView = forwardRef<
       session.dispose()
       sessionRef.current = null
     }
-  }, [record, sessionId, sourceToken, store, publicationUrl, androidPdf])
+  }, [record, sessionId, sourceToken, store, publicationUrl, ocrEngine])
 
   useEffect(() => {
     sessionRef.current?.configureOcr(ocrConfig)

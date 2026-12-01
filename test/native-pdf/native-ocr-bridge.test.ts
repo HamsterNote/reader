@@ -7,9 +7,12 @@ import {
 } from '../../src/bridge/ocrImage'
 import {
   OCR_ENGINE,
+  OCR_ENGINES,
   OCR_LOCALE,
   OCR_TIMEOUT_MS,
-  type OcrChunk
+  VISION_OCR_ENGINE,
+  type OcrChunk,
+  type OcrEngine
 } from '../../src/bridge/ocrProtocol'
 import type { BridgeMessage } from '../../src/bridge/protocol'
 import { createReaderHostSession } from '../../src/host/readerHostSession'
@@ -20,6 +23,7 @@ import {
 } from '../../src/host/readerSnapshot'
 import type { IntermediateText } from '@hamster-note/types'
 import { projectNativeOcrText } from '../../src/bridge/ocrPage'
+import { nativeCanonicalPageFromOcr } from '../../src/nativePdf/ocr'
 
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
@@ -71,7 +75,8 @@ function chunk(imageBase64 = png, extra: Partial<OcrChunk> = {}): OcrChunk {
 
 function setup(
   recognize = vi.fn(async (_image: string) => [line]),
-  nativeAvailable = true
+  nativeAvailable = true,
+  engine: OcrEngine = OCR_ENGINE
 ) {
   const outgoing: BridgeMessage[] = []
   const incoming: ReturnType<typeof envelope>[] = []
@@ -89,6 +94,7 @@ function setup(
       web.handleMessage(message)
     },
     ocr: {
+      engine,
       config: { enabled: true, pages: [1, 3] },
       recognize: nativeAvailable ? recognize : undefined,
       onEvent
@@ -129,20 +135,31 @@ function imageOfLength(encodedCharacters: number, width = 1, height = 1) {
 
 afterEach(() => vi.useRealTimers())
 
-describe('Android native OCR v1', () => {
-  it.each([png, imageOfLength(OCR_CHUNK_SIZE * 5 + 4)])(
-    'negotiates and sends a bounded request (%#)',
-    async (image) => {
-      const { web, incoming, outgoing, recognize } = setup()
+describe('WebView native OCR v1', () => {
+  it.each(
+    OCR_ENGINES.flatMap((engine) =>
+      [png, imageOfLength(OCR_CHUNK_SIZE * 5 + 4)].map((image) => ({
+        engine,
+        image
+      }))
+    )
+  )(
+    'negotiates $engine and sends a bounded request (%#)',
+    async ({ engine, image }) => {
+      const { web, incoming, outgoing, recognize } = setup(
+        undefined,
+        true,
+        engine
+      )
       web.start()
       expect(incoming[0]).toEqual(
-        envelope('ready', 'web-1', { ocrProtocol: 1 })
+        envelope('ready', 'web-1', { ocrProtocol: 1, ocrEngines: OCR_ENGINES })
       )
       expect(outgoing[0]?.payload).toEqual({
         document: descriptor,
         ocrProtocol: 1,
         ocr: { enabled: true, pages: [1, 3] },
-        nativeOcr: { protocol: 1, locale: OCR_LOCALE }
+        nativeOcr: { protocol: 1, locale: OCR_LOCALE, engine }
       })
       const page = await web.getOcrProvider()!(`data:image/png;base64,${image}`)
       const requests = incoming.filter(({ type }) => type === 'ocr-request')
@@ -162,7 +179,21 @@ describe('Android native OCR v1', () => {
           1024 * 1024
         )
       }
-      expect(await page.getContent()).toMatchObject([line])
+      const texts = (await page.getContent()) as IntermediateText[]
+      expect(texts).toMatchObject([line])
+      if (engine === VISION_OCR_ENGINE) {
+        const projected = texts.map(projectNativeOcrText)
+        expect(projected).toMatchObject([{ ...line, ocrNormalized: true }])
+        const canonical = nativeCanonicalPageFromOcr(
+          1,
+          512,
+          420,
+          JSON.parse(JSON.stringify(projected))
+        )!
+        expect(canonical.text).toBe(line.content)
+        expect(canonical.boundaries.at(-1)?.offset).toBe(canonical.text.length)
+        expect(canonical.glyphs[0]?.rect).toMatchObject({ x: 51.2, y: 84 })
+      }
       expect(recognize).toHaveBeenCalledExactlyOnceWith(image)
       expect(outgoing.find(({ requestId }) => requestId === 'web-2')).toEqual({
         version: 1,
@@ -171,13 +202,61 @@ describe('Android native OCR v1', () => {
         type: 'ocr-response',
         payload: {
           ok: true,
-          engine: OCR_ENGINE,
+          engine,
           locale: OCR_LOCALE,
           texts: [line]
         }
       })
     }
   )
+
+  it('rejects a response with a different known engine than the one negotiated', async () => {
+    const { web } = setup(undefined, true, VISION_OCR_ENGINE)
+    web.start()
+    const work = web.getOcrProvider()!(png)
+    web.handleMessage(
+      envelope('ocr-response', 'web-2', {
+        ok: true,
+        engine: OCR_ENGINE,
+        locale: OCR_LOCALE,
+        texts: [line]
+      })
+    )
+    await expect(work).rejects.toMatchObject({ code: 'OCR_INVALID_RESPONSE' })
+  })
+
+  it('accepts legacy Android capability fields and does not send Vision to an older bundle', async () => {
+    const android = setup()
+    await android.send(envelope('ready', 'web-1', { ocrProtocol: 1 }))
+    expect(android.outgoing[0]?.payload).toMatchObject({
+      nativeOcr: { engine: OCR_ENGINE }
+    })
+    android.web.handleMessage(
+      envelope('open', 'legacy-host', {
+        document: descriptor,
+        ocrProtocol: 1,
+        nativeOcr: { protocol: 1, locale: OCR_LOCALE }
+      })
+    )
+    expect(android.web.getOcrEngine()).toBe(OCR_ENGINE)
+    android.web.handleMessage(
+      envelope('open', 'unknown-host', {
+        document: descriptor,
+        ocrProtocol: 1,
+        nativeOcr: { protocol: 1, locale: OCR_LOCALE, engine: 'unrecognized' }
+      })
+    )
+    expect(android.web.getOcrProvider()).toBeUndefined()
+
+    const ios = setup(undefined, true, VISION_OCR_ENGINE)
+    await ios.send(envelope('ready', 'web-1', { ocrProtocol: 1 }))
+    expect(ios.outgoing[0]?.payload).not.toHaveProperty('nativeOcr')
+    await ios.send(envelope('ocr-request', 'web-2', chunk()))
+    expect(ios.outgoing.at(-1)?.payload).toMatchObject({
+      error: { code: 'OCR_UNAVAILABLE' }
+    })
+    expect(ios.recognize).not.toHaveBeenCalled()
+  })
 
   it('assembles out of order, deduplicates and rejects conflicts and simultaneous requests', async () => {
     const { web, send, outgoing, recognize } = setup()

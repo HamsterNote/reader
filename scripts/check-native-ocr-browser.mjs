@@ -155,10 +155,8 @@ try {
   )
   await desktop.close()
 
-  const webview = await browser.newPage({
-    viewport: { width: 920, height: 900 }
-  })
-  let webviewUrl = `${origin}/webview/`
+  const sourceUrl = `${origin}/webview/`
+  let webviewUrl = sourceUrl
   if (packaged) {
     staged = await mkdtemp(resolve(tmpdir(), 'reader-ocr-browser-'))
     const dist = resolve(root, 'webview-dist')
@@ -174,173 +172,243 @@ try {
     await cp(dist, session, { recursive: true })
     await copyFile(fixturePath, resolve(session, 'native-ocr-scan.pdf'))
     webviewUrl = pathToFileURL(resolve(session, 'index.html')).href
-    await webview.context().setOffline(true)
     console.log(
       `Packaged file entry, build ${manifest.buildId}, Chromium offline`
     )
   }
-  webview.on('pageerror', (error) => errors.push(error.message))
-  await webview.route('**/webview/native-ocr-scan.pdf', (route) =>
-    route.fulfill({
-      path: fixturePath,
-      contentType: 'application/pdf'
+  async function verifyWebviewHost(engine) {
+    const android = engine === 'mlkit-chinese-bundled'
+    const webview = await browser.newPage({
+      viewport: { width: 920, height: 900 }
     })
-  )
-  await webview.route('**/webview/pdfjs/pdf.worker.min.mjs', (route) =>
-    route.fulfill({
-      path: resolve(root, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
-      contentType: 'text/javascript'
-    })
-  )
-  await webview.addInitScript(
-    ({ texts }) => {
-      const sessionId = 'ocr-browser-session'
-      const sourceToken = 'ocr-browser-token'
-      let hostCounter = 0
-      const send = (type, payload, requestId = `host-${++hostCounter}`) => {
-        // Android RN WebView dispatches on document.
-        document.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({
-              version: 1,
-              sessionId,
-              requestId,
-              type,
-              payload
-            })
-          })
-        )
-      }
-      window.ocrTest = { send, messages: [], confirmed: null }
-      window.ReactNativeWebView = {
-        postMessage(raw) {
-          const message = JSON.parse(raw)
-          window.ocrTest.messages.push(message)
-          if (
-            message.sourceToken !== sourceToken ||
-            message.sessionId !== sessionId
-          )
-            throw new Error('Incorrect OCR bridge envelope')
-          if (message.type === 'ready') {
-            if (message.payload.ocrProtocol !== 1)
-              throw new Error('OCR capability absent')
-            const confirmed = JSON.parse(
-              sessionStorage.getItem('ocr-confirmed') ?? 'null'
-            )
-            send('open', {
-              document: {
-                fileId: 'ocr-fixture',
-                format: 'pdf',
-                fileUrl: 'native-ocr-scan.pdf'
-              },
-              ocrProtocol: 1,
-              ocr: confirmed ? { enabled: true, pages: [1] } : false,
-              nativeOcr: { protocol: 1, locale: 'multilingual' }
-            })
-            send(
-              'restore',
-              confirmed ?? { revision: 0, data: null, progress: null }
-            )
-          } else if (message.type === 'ocr-request') {
-            const { mimeType, locale, chunkCount, chunkIndex, imageBase64 } =
-              message.payload
-            if (
-              mimeType !== 'image/png' ||
-              locale !== 'multilingual' ||
-              chunkCount !== 1 ||
-              chunkIndex !== 0 ||
-              !imageBase64.startsWith('iVBOR')
-            )
-              throw new Error('Incorrect OCR PNG payload')
-            send(
-              'ocr-response',
-              { ok: true, engine: 'mlkit-chinese-bundled', locale, texts },
-              message.requestId
-            )
-          } else if (message.type === 'change') {
-            const { data, revision } = message.payload
-            if (data?.readerData?.ocrTexts?.[1]?.length === 3)
-              sessionStorage.setItem(
-                'ocr-confirmed',
-                JSON.stringify({ data, revision, progress: null })
-              )
-            send('ack', { revision, requestId: message.requestId })
-          }
-        }
-      }
-      window.ocrTest.injectHost = () => {
-        window.__READER_HOST__ = { sessionId, sourceToken }
-        window.dispatchEvent(new Event('reader-host-ready'))
-      }
-    },
-    { texts }
-  )
-  // RN WebView runs injectedJavaScript onPageFinished, after the bundle.
-  async function injectAfterLoad() {
-    assert.deepEqual(
-      await webview.evaluate(() => ({
-        bootstrap: window.__READER_HOST__,
-        messages: window.ocrTest.messages.length
-      })),
-      { bootstrap: undefined, messages: 0 }
-    )
-    await webview.evaluate(() => {
-      window.ocrTest.injectHost()
-      window.ocrTest.injectHost()
-    })
-    assert.equal(
-      await webview.evaluate(
-        () =>
-          window.ocrTest.messages.filter(({ type }) => type === 'ready').length
-      ),
-      1
-    )
-  }
-  await webview.goto(webviewUrl)
-  await injectAfterLoad()
-  await expect(webview.locator('.pdfViewer canvas').first()).toBeVisible({
-    timeout: 30_000
-  })
-  await expect(webview.getByTestId('pdf-ocr-page-1')).toHaveCount(0)
-  await webview.evaluate(() =>
-    window.ocrTest.send('ocr-config', { ocr: { enabled: true, pages: [1] } })
-  )
-  await verifySelection(webview)
-  await expect
-    .poll(() =>
-      webview.evaluate(() => {
-        return window.ocrTest.messages
-          .filter(({ type }) => type === 'ocr-event')
-          .map(({ payload }) => [
-            payload.kind,
-            payload.pageNumber,
-            payload.texts.length
-          ])
+    if (packaged && engine) await webview.context().setOffline(true)
+    webview.on('pageerror', (error) => errors.push(error.message))
+    await webview.route('**/webview/native-ocr-scan.pdf', (route) =>
+      route.fulfill({
+        path: fixturePath,
+        contentType: 'application/pdf'
       })
     )
-    .toEqual([['texts', 1, 3]])
-  assert.equal(
-    await webview.locator('body').getAttribute('data-ocr-parser'),
-    null
-  )
-  await webview.waitForFunction(
-    () => sessionStorage.getItem('ocr-confirmed') !== null
-  )
-  await webview.reload()
-  await injectAfterLoad()
-  await verifySelection(webview)
-  assert.equal(
-    await webview.evaluate(
-      () =>
-        window.ocrTest.messages.filter(({ type }) => type === 'ocr-request')
-          .length
-    ),
-    0
-  )
+    await webview.route('**/webview/pdfjs/pdf.worker.min.mjs', (route) =>
+      route.fulfill({
+        path: resolve(root, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
+        contentType: 'text/javascript'
+      })
+    )
+    await webview.addInitScript(
+      ({ texts, engine, android }) => {
+        const sessionId = 'ocr-browser-session'
+        const sourceToken = 'ocr-browser-token'
+        let hostCounter = 0
+        const send = (type, payload, requestId = `host-${++hostCounter}`) => {
+          // RN WebView dispatches on document on Android and on window on iOS.
+          const target = android ? document : window
+          target.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({
+                version: 1,
+                sessionId,
+                requestId,
+                type,
+                payload
+              })
+            })
+          )
+        }
+        window.ocrTest = { send, messages: [], confirmed: null }
+        window.ReactNativeWebView = {
+          postMessage(raw) {
+            const message = JSON.parse(raw)
+            window.ocrTest.messages.push(message)
+            if (
+              message.sourceToken !== sourceToken ||
+              message.sessionId !== sessionId
+            )
+              throw new Error('Incorrect OCR bridge envelope')
+            if (message.type === 'ready') {
+              if (
+                message.payload.ocrProtocol !== 1 ||
+                JSON.stringify(message.payload.ocrEngines) !==
+                  JSON.stringify(['mlkit-chinese-bundled', 'vision'])
+              )
+                throw new Error('OCR capability absent')
+              const confirmed = JSON.parse(
+                sessionStorage.getItem('ocr-confirmed') ?? 'null'
+              )
+              send('open', {
+                document: {
+                  fileId: 'ocr-fixture',
+                  format: 'pdf',
+                  fileUrl: 'native-ocr-scan.pdf'
+                },
+                ocrProtocol: 1,
+                ocr: confirmed ? { enabled: true, pages: [1] } : false,
+                ...(engine
+                  ? {
+                      nativeOcr: {
+                        protocol: 1,
+                        locale: 'multilingual',
+                        // Exercise the legacy Android capability as well.
+                        ...(android ? {} : { engine })
+                      }
+                    }
+                  : {})
+              })
+              send(
+                'restore',
+                confirmed ?? { revision: 0, data: null, progress: null }
+              )
+            } else if (message.type === 'ocr-request') {
+              if (!engine) throw new Error('OCR request without a provider')
+              const { mimeType, locale, chunkCount, chunkIndex, imageBase64 } =
+                message.payload
+              if (
+                mimeType !== 'image/png' ||
+                locale !== 'multilingual' ||
+                chunkCount !== 1 ||
+                chunkIndex !== 0 ||
+                !imageBase64.startsWith('iVBOR')
+              )
+                throw new Error('Incorrect OCR PNG payload')
+              send(
+                'ocr-response',
+                { ok: true, engine, locale, texts },
+                message.requestId
+              )
+            } else if (message.type === 'change') {
+              const { data, revision } = message.payload
+              if (data?.readerData?.ocrTexts?.[1]?.length === 3)
+                sessionStorage.setItem(
+                  'ocr-confirmed',
+                  JSON.stringify({ data, revision, progress: null })
+                )
+              send('ack', { revision, requestId: message.requestId })
+            }
+          }
+        }
+        window.ocrTest.injectHost = () => {
+          window.__READER_HOST__ = { sessionId, sourceToken }
+          window.dispatchEvent(new Event('reader-host-ready'))
+        }
+        if (!android) window.ocrTest.injectHost()
+      },
+      { texts, engine, android }
+    )
+    // RN WebView runs injectedJavaScript onPageFinished, after the bundle.
+    async function injectAfterLoad() {
+      assert.deepEqual(
+        await webview.evaluate(() => ({
+          bootstrap: window.__READER_HOST__,
+          messages: window.ocrTest.messages.length
+        })),
+        { bootstrap: undefined, messages: 0 }
+      )
+      await webview.evaluate(() => {
+        window.ocrTest.injectHost()
+        window.ocrTest.injectHost()
+      })
+      assert.equal(
+        await webview.evaluate(
+          () =>
+            window.ocrTest.messages.filter(({ type }) => type === 'ready')
+              .length
+        ),
+        1
+      )
+    }
+    await webview.goto(engine ? webviewUrl : sourceUrl)
+    if (android) await injectAfterLoad()
+    else
+      await webview.waitForFunction(
+        () =>
+          window.ocrTest.messages.filter(({ type }) => type === 'ready')
+            .length === 1
+      )
+    await expect(webview.locator('.pdfViewer canvas').first()).toBeVisible({
+      timeout: 30_000
+    })
+    await expect(webview.getByTestId('pdf-ocr-page-1')).toHaveCount(0)
+    await webview.evaluate(() =>
+      window.ocrTest.send('ocr-config', { ocr: { enabled: true, pages: [1] } })
+    )
+    await verifySelection(webview)
+    const countRequests = () =>
+      webview.evaluate(
+        () =>
+          window.ocrTest.messages.filter(({ type }) => type === 'ocr-request')
+            .length
+      )
+    if (!engine) {
+      await expect(webview.locator('body')).toHaveAttribute(
+        'data-ocr-parser',
+        'ImageParser.encode'
+      )
+      assert.equal(await countRequests(), 0)
+      await webview.close()
+      console.log(
+        'PASS simulated iOS PDF WebView without native capability uses ImageParser.encode and sends no native OCR requests'
+      )
+      return
+    }
+    await expect
+      .poll(() =>
+        webview.evaluate(() => {
+          return window.ocrTest.messages
+            .filter(({ type }) => type === 'ocr-event')
+            .map(({ payload }) => [
+              payload.kind,
+              payload.pageNumber,
+              payload.texts.length
+            ])
+        })
+      )
+      .toEqual([['texts', 1, 3]])
+    assert.equal(
+      await webview.locator('body').getAttribute('data-ocr-parser'),
+      null
+    )
+    await webview.waitForFunction(
+      () => sessionStorage.getItem('ocr-confirmed') !== null
+    )
+    assert.equal(await countRequests(), 1)
+    if (!android) {
+      const saved = await webview.evaluate(
+        () =>
+          JSON.parse(sessionStorage.getItem('ocr-confirmed')).data.readerData
+            .ocrTexts[1]
+      )
+      assert.deepEqual(
+        saved.map(({ ocrNormalized, polygon }) => [ocrNormalized, polygon]),
+        texts.map(({ polygon }) => [true, polygon])
+      )
+    }
+    await webview.reload()
+    if (android) await injectAfterLoad()
+    await verifySelection(webview)
+    assert.equal(await countRequests(), 0)
+    if (!android) {
+      // Native PDF writes the same normalized polygons without the WebView marker.
+      await webview.evaluate(() => {
+        const saved = JSON.parse(sessionStorage.getItem('ocr-confirmed'))
+        for (const block of saved.data.readerData.ocrTexts[1])
+          delete block.ocrNormalized
+        sessionStorage.setItem('ocr-confirmed', JSON.stringify(saved))
+      })
+      await webview.reload()
+      await verifySelection(webview)
+      assert.equal(await countRequests(), 0)
+    }
+    await webview.close()
+    console.log(
+      android
+        ? 'PASS simulated Android post-load bootstrap, one ready per document, PNG bridge, coordinates, selection, page-1 event, ACK and reopen without recognition'
+        : 'PASS simulated iOS early bootstrap, Vision PNG bridge, coordinates, selection, page-1 event, ACK and reopen with WebView and native PDF coordinate caches'
+    )
+  }
+  await verifyWebviewHost('mlkit-chinese-bundled')
+  await verifyWebviewHost('vision')
+  await verifyWebviewHost(null)
   assert.deepEqual(errors, [])
-  console.log(
-    'PASS simulated Android post-load bootstrap, one ready per document, PNG bridge, coordinates, selection, page-1 event, ACK and reopen without recognition'
-  )
 } finally {
   await browser?.close()
   await server.close()

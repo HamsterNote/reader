@@ -27,17 +27,19 @@ import {
   parseOcrRequestId,
   type OcrChunk,
   type OcrConfig,
+  type OcrEngine,
   type OcrEvent,
   type OcrResponse
 } from '../bridge/ocrProtocol'
 import type { IntermediateText } from '@hamster-note/types'
 
 export type HostOcrOptions = {
+  engine: OcrEngine
   config?: OcrConfig
   recognize?: (imageBase64: string) => Promise<readonly unknown[]>
   onEvent?: (event: OcrEvent) => void
   onDiagnostic?: (event: {
-    engine: typeof OCR_ENGINE
+    engine: OcrEngine
     requestId: string
     phase: 'request' | 'response'
     elapsedMs?: number
@@ -96,6 +98,7 @@ export function createReaderHostOcr(
 ) {
   let config = options.config
   let clientId: string | undefined
+  let nativeAvailable = false
   let requestWatermark = 0
   let eventWatermark = 0
   let active: Request | undefined
@@ -133,7 +136,7 @@ export function createReaderHostOcr(
     }
     const payload = message.payload
     options.onDiagnostic?.({
-      engine: OCR_ENGINE,
+      engine: options.engine,
       requestId,
       phase: 'response',
       elapsedMs: started === undefined ? undefined : Date.now() - started,
@@ -174,7 +177,7 @@ export function createReaderHostOcr(
         })
         finish(request, {
           ok: true,
-          engine: OCR_ENGINE,
+          engine: options.engine,
           locale: OCR_LOCALE,
           texts
         })
@@ -230,21 +233,30 @@ export function createReaderHostOcr(
     negotiate: (message: BridgeMessage) => {
       clear()
       const id = parseOcrRequestId(message.requestId)
+      const ready = ocrRecord(message.payload)
       const next =
-        ocrRecord(message.payload)?.ocrProtocol === OCR_PROTOCOL
-          ? id?.clientId
-          : undefined
+        ready?.ocrProtocol === OCR_PROTOCOL ? id?.clientId : undefined
       if (next !== clientId) {
         requestWatermark = 0
         eventWatermark = 0
       }
       clientId = next
+      const supported = Array.isArray(ready?.ocrEngines)
+        ? ready.ocrEngines.includes(options.engine)
+        : ready?.ocrEngines === undefined && options.engine === OCR_ENGINE
+      nativeAvailable = Boolean(clientId && options.recognize && supported)
       if (!clientId) return {}
       return {
         ocrProtocol: OCR_PROTOCOL,
         ocr: config,
-        ...(options.recognize
-          ? { nativeOcr: { protocol: OCR_PROTOCOL, locale: OCR_LOCALE } }
+        ...(nativeAvailable
+          ? {
+              nativeOcr: {
+                protocol: OCR_PROTOCOL,
+                locale: OCR_LOCALE,
+                engine: options.engine
+              }
+            }
           : {})
       } as const
     },
@@ -258,6 +270,7 @@ export function createReaderHostOcr(
     reset: () => {
       clear()
       clientId = undefined
+      nativeAvailable = false
     },
     handle: (message: BridgeMessage) => {
       const { type, requestId } = message
@@ -276,7 +289,7 @@ export function createReaderHostOcr(
       if (active?.id !== requestId) {
         if (id.sequence <= requestWatermark) return
         requestWatermark = id.sequence
-        if (!options.recognize) return fail(requestId, 'OCR_UNAVAILABLE')
+        if (!nativeAvailable) return fail(requestId, 'OCR_UNAVAILABLE')
         if (active) return fail(requestId, 'OCR_BUSY')
       }
       const chunk = validateChunk(message.payload)
@@ -298,7 +311,7 @@ export function createReaderHostOcr(
         }
         active = request
         options.onDiagnostic?.({
-          engine: OCR_ENGINE,
+          engine: options.engine,
           requestId,
           phase: 'request'
         })

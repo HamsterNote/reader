@@ -253,6 +253,7 @@ function startHostedReader(
               document={documentHandle.document}
               initial={initial}
               ocr={ocrSuspended ? undefined : ocr}
+              ocrEngine={bridge?.getOcrEngine()}
               extraOCR={bridge?.getOcrProvider()}
               onOcrEvent={(event) => {
                 if (token === generation) bridge?.sendOcrEvent(event)

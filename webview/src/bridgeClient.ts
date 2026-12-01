@@ -19,11 +19,15 @@ import {
 } from '../../src/bridge/protocol'
 import { READER_BRIDGE_SOURCE_TOKEN_FIELD } from '../../src/host/bridgeTransport'
 import {
+  OCR_ENGINE,
+  OCR_ENGINES,
   OCR_LOCALE,
   OCR_PROTOCOL,
+  isOcrEngine,
   ocrRecord,
   parseOcrConfig,
   type OcrConfig,
+  type OcrEngine,
   type OcrEvent
 } from '../../src/bridge/ocrProtocol'
 import type { ReaderExtraOcr } from '../../src/types/readerOcr'
@@ -68,6 +72,7 @@ export type WebBridgeOptions = {
 
 export type WebBridgeClient = {
   readonly getOcrProvider: () => ReaderExtraOcr | undefined
+  readonly getOcrEngine: () => OcrEngine | undefined
   readonly sendOcrEvent: (event: OcrEvent) => void
   readonly start: () => void
   readonly handleMessage: (raw: unknown) => void
@@ -138,7 +143,7 @@ export function createWebBridgeClient(
   let drainGeneration = 0
   let quiescedWhileFrozen = false
   let ocrNegotiated = false
-  let ocrAvailable = false
+  let ocrEngine: OcrEngine | undefined
 
   const setDraining = (value: boolean): void => {
     if (draining === value) return
@@ -246,7 +251,7 @@ export function createWebBridgeClient(
     }
   }
 
-  const ocr = createOcrBridgeClient(timers, buildMessage, post)
+  const ocr = createOcrBridgeClient(timers, buildMessage, post, () => ocrEngine)
 
   const clearRetry = (): void => {
     if (retryHandle !== undefined) {
@@ -306,7 +311,12 @@ export function createWebBridgeClient(
   const start = (): void => {
     if (started || closed) return
     started = true
-    post(buildMessage('ready', { ocrProtocol: OCR_PROTOCOL }))
+    post(
+      buildMessage('ready', {
+        ocrProtocol: OCR_PROTOCOL,
+        ocrEngines: OCR_ENGINES
+      })
+    )
   }
 
   const resync = (): void => {
@@ -317,8 +327,13 @@ export function createWebBridgeClient(
     started = true
     ocr.cancel()
     ocrNegotiated = false
-    ocrAvailable = false
-    post(buildMessage('ready', { ocrProtocol: OCR_PROTOCOL }))
+    ocrEngine = undefined
+    post(
+      buildMessage('ready', {
+        ocrProtocol: OCR_PROTOCOL,
+        ocrEngines: OCR_ENGINES
+      })
+    )
   }
 
   const handleMessage = (raw: unknown): void => {
@@ -334,16 +349,23 @@ export function createWebBridgeClient(
         ocrNegotiated =
           payload?.document?.format === 'pdf' &&
           payload.ocrProtocol === OCR_PROTOCOL
-        ocrAvailable =
+        const engine = payload?.nativeOcr?.engine
+        ocrEngine =
           ocrNegotiated &&
           payload.nativeOcr?.protocol === OCR_PROTOCOL &&
           payload.nativeOcr.locale === OCR_LOCALE
+            ? engine === undefined
+              ? OCR_ENGINE
+              : isOcrEngine(engine)
+                ? engine
+                : undefined
+            : undefined
         options.onOpen?.(payload)
         ocr.cancel()
         break
       }
       case 'ocr-response': {
-        if (ocrAvailable) ocr.receive(message)
+        if (ocrEngine) ocr.receive(message)
         break
       }
       case 'ocr-config': {
@@ -468,7 +490,8 @@ export function createWebBridgeClient(
   }
 
   return {
-    getOcrProvider: () => (ocrAvailable ? ocr.provider : undefined),
+    getOcrProvider: () => (ocrEngine ? ocr.provider : undefined),
+    getOcrEngine: () => ocrEngine,
     sendOcrEvent: (event) => {
       if (ocrNegotiated && !closed && !draining)
         post(buildMessage('ocr-event', event))

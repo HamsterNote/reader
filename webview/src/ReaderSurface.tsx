@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from 'react'
+import { useMemo, useRef, useState, type Ref } from 'react'
 import type {
   IntermediateDocument,
   IntermediateText
@@ -15,10 +15,15 @@ import type { ReaderExtraOcr } from '../../src/types/readerOcr'
 import {
   isOcrErrorCode,
   ocrRecord,
+  VISION_OCR_ENGINE,
   type OcrConfig,
+  type OcrEngine,
   type OcrEvent
 } from '../../src/bridge/ocrProtocol'
-import { OCR_ERRORS } from '../../src/bridge/ocrPage'
+import {
+  markLegacyNormalizedOcrBlock,
+  OCR_ERRORS
+} from '../../src/bridge/ocrPage'
 
 export function ReaderSurface({
   source,
@@ -30,6 +35,7 @@ export function ReaderSurface({
   onEngineError,
   onEngineReady,
   ocr,
+  ocrEngine,
   extraOCR,
   onOcrEvent
 }: {
@@ -42,10 +48,21 @@ export function ReaderSurface({
   readonly initial: ReaderSnapshot
   readonly onChange: (data: Record<string, unknown>) => void
   readonly ocr?: OcrConfig
+  readonly ocrEngine?: OcrEngine
   readonly extraOCR?: ReaderExtraOcr
   readonly onOcrEvent?: (event: OcrEvent) => void
 }) {
   const [snapshot, setSnapshot] = useState(initial)
+  const cachedOcr = snapshot.data.ocrTexts
+  const ocrTexts = useMemo(() => {
+    if (ocrEngine !== VISION_OCR_ENGINE || !cachedOcr) return cachedOcr
+    return Object.fromEntries(
+      Object.entries(cachedOcr).map(([page, texts]) => [
+        page,
+        Array.isArray(texts) ? texts.map(markLegacyNormalizedOcrBlock) : texts
+      ])
+    )
+  }, [cachedOcr, ocrEngine])
   const current = useRef(snapshot)
   current.current = snapshot
   const [rangeId, setRangeId] = useState<string | null>(null)
@@ -114,7 +131,7 @@ export function ReaderSurface({
         isPdf={source.format === 'pdf'}
         ocr={ocr}
         extraOCR={extraOCR}
-        ocrTexts={snapshot.data.ocrTexts}
+        ocrTexts={ocrTexts}
         onOcrTextsChange={onOcrTextsChange}
         onOcrError={(error, { pageNumber }) => {
           if (ocrRecord(error)?.name === 'AbortError') return

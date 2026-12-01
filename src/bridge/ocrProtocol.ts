@@ -5,12 +5,16 @@ import { OCR_ERRORS, type OcrErrorCode, type OcrText } from './ocrPage'
 export const OCR_PROTOCOL = 1
 export const OCR_LOCALE = 'multilingual'
 export const OCR_ENGINE = 'mlkit-chinese-bundled'
+export const VISION_OCR_ENGINE = 'vision'
+export const OCR_ENGINES = [OCR_ENGINE, VISION_OCR_ENGINE] as const
 export const OCR_TIMEOUT_MS = 30_000
 
+export type OcrEngine = (typeof OCR_ENGINES)[number]
 export type OcrConfig = boolean | ReaderOcrOptions
 export type OcrCapability = {
   protocol: typeof OCR_PROTOCOL
   locale: typeof OCR_LOCALE
+  engine?: OcrEngine
 }
 export type OcrChunk = {
   mimeType: 'image/png'
@@ -23,7 +27,7 @@ export type OcrFailure = { code: OcrErrorCode; message: string }
 export type OcrResponse =
   | {
       ok: true
-      engine: typeof OCR_ENGINE
+      engine: OcrEngine
       locale: typeof OCR_LOCALE
       texts: OcrText[]
     }
@@ -31,6 +35,10 @@ export type OcrResponse =
 export type OcrEvent =
   | { kind: 'texts'; pageNumber: number; texts: IntermediateText[] }
   | { kind: 'error'; pageNumber: number; error: OcrFailure }
+
+export function isOcrEngine(value: unknown): value is OcrEngine {
+  return OCR_ENGINES.some((engine) => engine === value)
+}
 
 export function ocrRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

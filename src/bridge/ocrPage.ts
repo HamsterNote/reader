@@ -12,6 +12,7 @@ import {
 } from './ocrImage'
 
 export type OcrText = Pick<IntermediateText, 'id' | 'content' | 'polygon'>
+type NormalizedOcrBlock = IntermediateText & { ocrNormalized?: true }
 const nativeTextSize = new WeakMap<
   IntermediateText,
   { width: number; height: number }
@@ -26,6 +27,35 @@ export function projectNativeOcrText(text: IntermediateText): IntermediateText {
     y * size.height
   ]) as IntermediateText['polygon']
   return new IntermediateText({ ...text, polygon })
+}
+
+export function projectNormalizedOcrBlock(
+  text: NormalizedOcrBlock,
+  width: number,
+  height: number
+): IntermediateText {
+  if (!text.ocrNormalized) return text
+  const polygon = text.polygon.map(([x, y]) => [
+    x * width,
+    y * height
+  ]) as IntermediateText['polygon']
+  const lineHeight = polygon[2][1] - polygon[0][1]
+  return { ...text, polygon, lineHeight, fontSize: lineHeight }
+}
+
+/** Native PDF snapshots written before the WebView Vision provider have no marker. */
+export function markLegacyNormalizedOcrBlock(
+  text: NormalizedOcrBlock
+): NormalizedOcrBlock {
+  if (
+    !isOcrText(text) ||
+    text.ocrNormalized ||
+    !text.polygon.every((point) =>
+      point.every((value) => value >= 0 && value <= 1)
+    )
+  )
+    return text
+  return { ...text, ocrNormalized: true }
 }
 
 export function isOcrText(value: unknown): value is OcrText {
@@ -70,7 +100,8 @@ export function normalizeOcrText(value: unknown): OcrText | null {
 }
 
 export function createOcrPageProvider(
-  recognize: (base64: string) => Promise<readonly unknown[]>
+  recognize: (base64: string) => Promise<readonly unknown[]>,
+  preserveNormalized?: () => boolean
 ): ReaderExtraOcr {
   return async (source) => {
     const base64 = ocrImageBase64(source)
@@ -78,6 +109,7 @@ export function createOcrPageProvider(
     if (!isOcrBase64(base64)) throw ocrError('OCR_INVALID_REQUEST')
     const size = inspectOcrPng(base64)
     if ('code' in size) throw ocrError(size.code)
+    const normalized = preserveNormalized?.()
     const results = await recognize(base64)
     const ids = new Set<string>()
     const content = results.flatMap((value, index) => {
@@ -102,7 +134,8 @@ export function createOcrPageProvider(
         skew: 0,
         isEOL: true
       })
-      nativeTextSize.set(block, size)
+      if (normalized) Object.assign(block, { ocrNormalized: true })
+      else nativeTextSize.set(block, size)
       return [block]
     })
     if (!content.length) throw ocrError('OCR_NO_TEXT')
