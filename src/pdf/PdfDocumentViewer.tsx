@@ -2152,7 +2152,11 @@ export const PdfDocumentViewer = forwardRef<
       )
     }
     const container = containerRef.current
-    const releaseRestore = () => {
+    const releaseRestore = (event: Event) => {
+      // Zoom publishes on settlement. In particular, Safari's trailing
+      // Ctrl+wheel must not clear the deduplication for that report.
+      if (event instanceof WheelEvent && (event.ctrlKey || event.metaKey))
+        return
       restoredPosition.current = null
       gestureProgress.current = null
     }

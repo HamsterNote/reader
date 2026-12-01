@@ -26,6 +26,11 @@ export function observePdfPositionInput(root: HTMLElement, moved: () => void) {
     )
       moved()
   }
+  const gesturechange = (event: Event) => {
+    const { scale } = event as Event & { scale: number }
+    if (paper(event) && Number.isFinite(scale) && scale > 0 && scale !== 1)
+      moved()
+  }
   const keydown = (event: KeyboardEvent) => {
     if (paper(event) && readingKeys.has(event.key)) moved()
   }
@@ -81,6 +86,7 @@ export function observePdfPositionInput(root: HTMLElement, moved: () => void) {
   }
   const listeners = {
     wheel,
+    gesturechange,
     keydown,
     click,
     pointerdown,

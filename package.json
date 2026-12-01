@@ -1,6 +1,6 @@
 {
   "name": "@hamster-note/reader",
-  "version": "3.1.1-ham394.1",
+  "version": "3.1.1-ham439.1",
   "description": "",
   "type": "module",
   "main": "dist/index.js",
@@ -65,7 +65,8 @@
     "check:pdf-inset": "node scripts/check-pdf-page-inset.mjs",
     "check:highlight-handoff": "node scripts/check-highlight-handoff.mjs",
     "check:pdf-history": "node scripts/check-pdf-history.mjs",
-    "check:pdf-pinch-zoom": "node scripts/check-pdf-pinch-zoom.mjs"
+    "check:pdf-pinch-zoom": "node scripts/check-pdf-pinch-zoom.mjs",
+    "check:pdf-desktop-zoom": "node scripts/check-pdf-desktop-zoom.mjs"
   },
   "jest": {
     "preset": "jest-expo",
