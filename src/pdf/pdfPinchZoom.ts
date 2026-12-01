@@ -14,6 +14,7 @@ import {
   clampToSafeViewport,
   dampedOverscroll,
   isAtBaseline,
+  pinchScaleBounds,
   pinchTargetScale,
   reboundOffset
 } from './pdfPinchGeometry'
@@ -46,6 +47,7 @@ export type PdfPinchZoomOptions = {
   getViewer: () => PdfPinchViewer | null
   /** 当前文档/视口/裁切下的 1× 基准比例。 */
   getBaseline: () => number
+  getFitScale?: () => number | undefined
   getSafeInsets?: () => { top: number; bottom: number }
   isEnabled?: () => boolean
   /** 阅读态才允许自研单指平移，正文工具态交给工具自己处理。 */
@@ -53,6 +55,7 @@ export type PdfPinchZoomOptions = {
   /** 手势接管时取消未提交的正文草稿（绘图等没有 DOM 认领的输入）。 */
   cancelPendingInputs?: () => void
   onGestureStateChange?: (active: boolean) => void
+  onZoomStateChange?: (active: boolean) => void
   reducedMotion?: () => boolean
 }
 
@@ -81,6 +84,7 @@ type ZoomState = {
   input: ZoomInput
   startScale: number
   baseline: number
+  fitScale: number
   anchor: Anchor
   startScroll: Point
   lastMid: Point
@@ -100,7 +104,7 @@ const PAN_THRESHOLD = 6
 const CLICK_SUPPRESS_MS = 500
 const WHEEL_IDLE_MS = 160
 const WHEEL_LINE_PIXELS = 16
-const WHEEL_SCALE_PER_PIXEL = 0.002
+const WHEEL_SCALE_PER_PIXEL = 0.004
 const TRACKPAD_PAIR_MS = 48
 const TRACKPAD_PAIR_RADIUS = 12
 
@@ -171,6 +175,7 @@ export function createPdfPinchZoom(
   let controlHeld = false
   let touchAction: string | null = null
   let active = false
+  let zooming = false
   let clickSuppressUntil = 0
 
   const viewer = () => options.getViewer()
@@ -184,6 +189,10 @@ export function createPdfPinchZoom(
   const setActive = (next: boolean) => {
     if (active === next) return
     active = next
+    if (!next && zooming) {
+      zooming = false
+      options.onZoomStateChange?.(false)
+    }
     options.onGestureStateChange?.(next)
   }
 
@@ -376,8 +385,13 @@ export function createPdfPinchZoom(
       state.anchor = resolveAnchor(pdfViewer, lastMid) ?? state.anchor
       input.anchorPoint = lastMid
     }
-    if (Math.abs(pdfViewer.currentScale - targetScale) > 0.0005)
+    if (Math.abs(pdfViewer.currentScale - targetScale) > 0.0005) {
+      if (!zooming) {
+        zooming = true
+        options.onZoomStateChange?.(true)
+      }
       pdfViewer.currentScale = targetScale
+    }
     pinScale(state, state.lastMid)
     syncTouchAction()
   }
@@ -462,7 +476,13 @@ export function createPdfPinchZoom(
       container.scrollLeft = clamp(state.startScroll.x, 0, max.left)
       container.scrollTop = clamp(state.startScroll.y, 0, max.top)
       clearOverscroll()
-    } else if (isAtBaseline(state.targetScale, state.baseline)) {
+    } else if (
+      isAtBaseline(state.targetScale, state.baseline) ||
+      isAtBaseline(
+        state.targetScale,
+        pinchScaleBounds(state.baseline, state.fitScale).min
+      )
+    ) {
       landBaseline(state)
     }
     syncTouchAction()
@@ -483,10 +503,12 @@ export function createPdfPinchZoom(
     cancelBodyInputs()
     stopRebound()
     pan = null
+    const baseScale = baseline()
     zoom = {
       input,
       startScale: pdfViewer.currentScale,
-      baseline: baseline(),
+      baseline: baseScale,
+      fitScale: options.getFitScale?.() ?? baseScale,
       anchor,
       startScroll: { x: container.scrollLeft, y: container.scrollTop },
       lastMid: mid,
@@ -604,7 +626,8 @@ export function createPdfPinchZoom(
       state.targetScale,
       1,
       Math.exp(-delta * WHEEL_SCALE_PER_PIXEL),
-      state.baseline
+      state.baseline,
+      state.fitScale
     )
     finishAfterFrame = false
     scheduleZoom()
@@ -657,7 +680,8 @@ export function createPdfPinchZoom(
       state.input.scaleBeforeTrackpadWheel ?? state.startScale,
       state.input.startFactor,
       scale,
-      state.baseline
+      state.baseline,
+      state.fitScale
     )
     scheduleZoom()
   }
@@ -743,7 +767,8 @@ export function createPdfPinchZoom(
         state.startScale,
         state.input.startDistance,
         distance(toPoint(first), toPoint(second)),
-        state.baseline
+        state.baseline,
+        state.fitScale
       )
       scheduleZoom()
       return

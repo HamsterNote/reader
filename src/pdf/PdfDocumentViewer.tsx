@@ -407,12 +407,14 @@ export const PdfDocumentViewer = forwardRef<
   const pinchZoomRef = useRef<PdfPinchZoomController | null>(null)
   // 1× 基准比例：文档/视口/裁切下的常规比例，或宿主显式缩放值。
   const baselineScaleRef = useRef(scale ?? defaultScale)
+  const documentWidthAtUnitScale = useRef(0)
   // 宿主回传可能跨手势到达；只匹配当前文档近期发出的倍率。
   const scaleEchoes = useRef<{ scale: number; expiresAt: number }[]>([])
   const pendingScale = useRef<number | undefined>(undefined)
   const scaleRevision = useRef(props.scaleRevision)
   // 手势（含回弹）进行中：阅读进度停稳门控据此暂停采样。
   const gestureActiveRef = useRef(false)
+  const zoomActiveRef = useRef(false)
   const flushProgressRef = useRef<(() => void) | null>(null)
   const gestureProgress = useRef<{
     reportedAt?: { top: number; left: number }
@@ -571,6 +573,8 @@ export const PdfDocumentViewer = forwardRef<
       pageView.div.style.margin = `${-top}px ${-right}px ${10 - bottom}px ${-left}px`
       if (visible.has(pageNumber)) widest = Math.max(widest, crop.width)
     }
+    documentWidthAtUnitScale.current =
+      viewer.currentScale > 0 ? widest / viewer.currentScale : 0
     element.style.minWidth = `${widest}px`
   }, [])
   // Both restore and user navigation retain an anchor for late PDF.js layout
@@ -894,8 +898,13 @@ export const PdfDocumentViewer = forwardRef<
   }, [workerSrc])
 
   const bumpGeometry = useCallback(() => {
-    setGeometryVersion((version) => version + 1)
+    if (!zoomActiveRef.current) setGeometryVersion((version) => version + 1)
   }, [])
+
+  useLayoutEffect(() => {
+    if (!zoomActiveRef.current)
+      containerRef.current?.removeAttribute('data-pdf-zooming')
+  }, [geometryVersion])
 
   const getCanonical = useCallback(
     async (pageNumber: number): Promise<CanonicalPageText | null> => {
@@ -1067,6 +1076,10 @@ export const PdfDocumentViewer = forwardRef<
             content: pinchContent,
             getViewer: () => viewerRef.current,
             getBaseline: () => baselineScaleRef.current,
+            getFitScale: () =>
+              documentWidthAtUnitScale.current > 0
+                ? pinchContainer.clientWidth / documentWidthAtUnitScale.current
+                : undefined,
             getSafeInsets: () => ({
               top: progressOptions.current.readingInsets?.top ?? 0,
               bottom: progressOptions.current.readingInsets?.bottom ?? 0
@@ -1075,6 +1088,11 @@ export const PdfDocumentViewer = forwardRef<
             isPanEnabled: () => toolRef.current === 'text-selection',
             cancelPendingInputs: () => {
               for (const cancel of drawingInputsRef.current ?? []) cancel()
+            },
+            onZoomStateChange: (activeNow) => {
+              zoomActiveRef.current = activeNow
+              if (activeNow) pinchContainer.setAttribute('data-pdf-zooming', '')
+              else bumpGeometry()
             },
             onGestureStateChange: (activeNow) => {
               gestureActiveRef.current = activeNow
@@ -1275,6 +1293,8 @@ export const PdfDocumentViewer = forwardRef<
       textLayerObserver.disconnect()
       resize.disconnect()
       pinchZoomRef.current?.dispose()
+      zoomActiveRef.current = false
+      pinchContainer?.removeAttribute('data-pdf-zooming')
       pinchZoomRef.current = null
       pendingAnchor.current?.done()
       pendingAnchor.current = null

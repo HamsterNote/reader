@@ -58,7 +58,7 @@ it('uses the absolute Safari gesture scale when Ctrl+wheel overlaps both ends', 
   try {
     expect(wheel(-100)).toBe(false)
     vi.advanceTimersToNextFrame()
-    expect(viewer.currentScale).toBeCloseTo(Math.exp(0.2))
+    expect(viewer.currentScale).toBeCloseTo(Math.exp(0.4))
     expect(gesture('gesturestart', 1)).toBe(false)
     expect(wheel(-200)).toBe(false)
     expect(gesture('gesturechange', 1.5)).toBe(false)
@@ -73,7 +73,7 @@ it('uses the absolute Safari gesture scale when Ctrl+wheel overlaps both ends', 
 
     expect(wheel(100)).toBe(false)
     vi.advanceTimersToNextFrame()
-    expect(viewer.currentScale).toBeCloseTo(1.5 * Math.exp(-0.2))
+    expect(viewer.currentScale).toBeCloseTo(1.5 * Math.exp(-0.4))
   } finally {
     controller.dispose()
   }

@@ -1,26 +1,26 @@
 /** HAM-414：PDF Layout 自研双指缩放的纯几何规则（便于单测）。 */
 
-export const PDF_PINCH_MIN_FACTOR = 1
+export const PDF_PINCH_MIN_FACTOR = 0.25
 export const PDF_PINCH_MAX_FACTOR = 3
 export const PDF_PINCH_OVERSCROLL_LIMIT = 48
 export const PDF_PINCH_OVERSCROLL_DAMPING = 3
 export const PDF_PINCH_REBOUND_MS = 250
 
 /**
- * 手势倍率 = 起手倍率 × 当前间距/起手间距，夹取到基准的 1×–3×。
- * 基准（1×）由文档、视口与裁切设置决定，或由宿主显式缩放值更新。
+ * 手势倍率 = 起手倍率 × 当前间距/起手间距。
+ * 下限相对于适宽倍率，上限相对于当前手势的 1× 基准。
  */
 export function pinchTargetScale(
   startScale: number,
   startDistance: number,
   distance: number,
-  baseline: number
+  baseline: number,
+  fitScale = baseline
 ): number {
   if (!Number.isFinite(startDistance) || startDistance <= 0) return baseline
   if (!Number.isFinite(baseline) || baseline <= 0) return baseline
   const ratio = distance / startDistance
-  const min = baseline * PDF_PINCH_MIN_FACTOR
-  const max = baseline * PDF_PINCH_MAX_FACTOR
+  const { min, max } = pinchScaleBounds(baseline, fitScale)
   return Math.min(max, Math.max(min, startScale * ratio))
 }
 
@@ -37,7 +37,7 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-/** 把中点限制在正文安全视口内，作为 1× 落点的 Y 目标。 */
+/** 把中点限制在正文安全视口内，作为缩小落点的 Y 目标。 */
 export function clampToSafeViewport(
   y: number,
   top: number,
@@ -59,11 +59,12 @@ export function reboundOffset(
 
 export type PinchScaleBounds = { min: number; max: number }
 
-export function pinchScaleBounds(baseline: number): PinchScaleBounds {
-  return {
-    min: baseline * PDF_PINCH_MIN_FACTOR,
-    max: baseline * PDF_PINCH_MAX_FACTOR
-  }
+export function pinchScaleBounds(
+  baseline: number,
+  fitScale = baseline
+): PinchScaleBounds {
+  const min = fitScale * PDF_PINCH_MIN_FACTOR
+  return { min, max: Math.max(min, baseline * PDF_PINCH_MAX_FACTOR) }
 }
 
 export function isAtBaseline(scale: number, baseline: number): boolean {

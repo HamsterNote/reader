@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Reader } from '../../src/index'
-import { PdfDocumentViewer } from '../../src/pdf/PdfDocumentViewer'
+import {
+  PdfDocumentViewer,
+  type PdfDocumentViewerProps
+} from '../../src/pdf/PdfDocumentViewer'
 import { claimPdfInput } from '../../src/pdf/pdfInputClaims'
 import type { ReaderData, ReaderPageTool } from '../../src/index'
 import '../../src/styles/index.scss'
@@ -125,6 +128,7 @@ type Metrics = {
   scrollLeft: number
   scrollTop: number
   clientWidth: number
+  clientLeft: number
   clientHeight: number
   scrollWidth: number
   scrollHeight: number
@@ -177,6 +181,7 @@ function metrics(column = 0): Metrics {
     scrollLeft: container.scrollLeft,
     scrollTop: container.scrollTop,
     clientWidth: container.clientWidth,
+    clientLeft: container.getBoundingClientRect().left + container.clientLeft,
     clientHeight: container.clientHeight,
     scrollWidth: container.scrollWidth,
     scrollHeight: container.scrollHeight,
@@ -189,6 +194,52 @@ function metrics(column = 0): Metrics {
 }
 
 const sampleLog: { page: number; percentage: number }[] = []
+const annotationSample = {
+  ranges: [
+    {
+      id: 'zoom-highlight',
+      text: 'marker',
+      createdAt: 1,
+      overlayRectType: 'px',
+      start: { selectionId: 'page-2', offset: 0 },
+      end: { selectionId: 'page-2', offset: 6 },
+      rectsBySelectionId: {
+        'page-2': [{ x: 150, y: 360, width: 60, height: 14 }]
+      }
+    }
+  ],
+  rects: [
+    {
+      id: 'zoom-rect',
+      selectionId: 'page-2',
+      createdAt: 1,
+      overlayRectType: 'px',
+      start: { x: 140, y: 370 },
+      end: { x: 225, y: 402 },
+      rect: { x: 140, y: 370, width: 85, height: 32 }
+    }
+  ],
+  pagePaintings: {
+    'page-2': {
+      schemaVersion: 3,
+      documentRevision: 1,
+      objects: [
+        {
+          kind: 'text',
+          objectId: 'zoom-ink',
+          objectRevision: 0,
+          transform: { a: 1, b: 0, c: 0, d: 1, tx: 150, ty: 420 },
+          transformRevision: 0,
+          content: 'Ink',
+          fontSize: 14,
+          lineHeight: 20,
+          color: '#123456',
+          localBounds: { minX: 0, minY: 0, maxX: 40, maxY: 20 }
+        }
+      ]
+    }
+  }
+} satisfies Pick<PdfDocumentViewerProps, 'ranges' | 'rects' | 'pagePaintings'>
 const echoLog: number[] = []
 let layoutProgressSaves = 0
 let paintingObjectCount = 0
@@ -304,6 +355,9 @@ function Harness() {
         style={{ position: 'relative', width: 380, height: 640 }}
       >
         <PdfDocumentViewer
+          {...(new URLSearchParams(location.search).has('annotations')
+            ? annotationSample
+            : {})}
           source={engineSource}
           workerSrc={workerUrl}
           scale={scale}
