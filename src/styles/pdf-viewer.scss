@@ -91,6 +91,14 @@
   inset: 0;
 }
 
+.hamster-reader__pdf-viewer-container[data-pdf-zooming] {
+  .hamster-reader__drawing-layer,
+  .hamster-reader__pdf-highlight-rect,
+  .hamster-reader__pdf-rect-annotation {
+    visibility: hidden;
+  }
+}
+
 .hamster-reader__pdf-drawing-error {
   position: absolute;
   inset: 0;

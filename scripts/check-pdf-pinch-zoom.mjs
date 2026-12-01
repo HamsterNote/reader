@@ -189,13 +189,25 @@ try {
     const clampHigh = await metrics()
     near(clampHigh.scale / baseline, 3, 0.02, 'C1 clamp 3x')
 
-    await pinchTo(clampHigh.anchor ?? anchor3, 170, 40, 6)
+    await pinchTo(clampHigh.anchor ?? anchor3, 170, 8, 6)
     const clampLow = await metrics()
-    near(clampLow.scale / baseline, 1, 0.02, 'C1 clamp 1x')
+    const widest = clampLow.pages.reduce((a, b) => (b.width > a.width ? b : a))
+    near(
+      widest.width / clampLow.clientWidth,
+      0.25,
+      0.005,
+      'C1 touch minimum width'
+    )
+    near(
+      widest.left + widest.width / 2,
+      clampLow.clientLeft + clampLow.clientWidth / 2,
+      1,
+      'C1 centered at minimum'
+    )
     report.cases.push({
       case: 'C1',
       high: clampHigh.scale / baseline,
-      low: clampLow.scale / baseline
+      lowViewportWidth: widest.width / clampLow.clientWidth
     })
   }
 

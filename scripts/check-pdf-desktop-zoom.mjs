@@ -130,7 +130,7 @@ try {
     })
     await page.clock.runFor(32)
     const first = await metrics()
-    near(first.scale / before.scale, Math.exp(0.24), 0.01, modifier)
+    near(first.scale / before.scale, Math.exp(0.48), 0.01, modifier)
     assert.equal(
       (await probe()).scales.length - initialUpdates,
       1,
@@ -139,7 +139,7 @@ try {
     const scales = [first.scale]
     for (let i = 0; i < 3; i++) {
       const { prevented } = await dispatch(before.anchor, [
-        { [modifier]: true, deltaY: -55 }
+        { [modifier]: true, deltaY: -35 }
       ])
       assert.deepEqual(prevented, [true])
       await page.clock.runFor(32)
@@ -172,7 +172,7 @@ try {
     await frames()
     near(
       (await metrics()).scale / scales.at(-1),
-      Math.exp(-64 / 1000),
+      Math.exp(-128 / 1000),
       0.01,
       'line delta'
     )
@@ -181,8 +181,16 @@ try {
     ])
     await frames()
     const minimum = await metrics()
-    near(minimum.scale / before.scale, 1, 0.01, 'wheel 1x limit')
-    assert.equal(minimum.transform, '', '1x clears damped displacement')
+    const widest = minimum.pages.reduce((a, b) => (b.width > a.width ? b : a))
+    const minimumWidth = widest.width / minimum.clientWidth
+    near(minimumWidth, 0.25, 0.005, 'wheel minimum width')
+    near(
+      widest.left + widest.width / 2,
+      minimum.clientLeft + minimum.clientWidth / 2,
+      1,
+      'center at minimum'
+    )
+    assert.equal(minimum.transform, '', 'minimum clears damped displacement')
     await dispatch(before.anchor, [{ [modifier]: true, deltaY: -3000 }])
     await frames()
     near((await metrics()).scale / before.scale, 3, 0.01, 'wheel 3x limit')
@@ -190,11 +198,11 @@ try {
     await frames()
     near(
       (await metrics()).scale / before.scale,
-      3 * Math.exp(-0.08),
+      3 * Math.exp(-0.16),
       0.01,
       'reverse immediately at limit'
     )
-    report[modifier].limits = [1, 3]
+    report[modifier].minimumViewportWidth = minimumWidth
   }
 
   {
@@ -218,9 +226,9 @@ try {
   {
     const before = await start()
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
-    await dispatch(before.anchor, [{ deltaY: -300, ctrlKey: true }])
+    await dispatch(before.anchor, [{ deltaY: -150, ctrlKey: true }])
     await page.clock.runFor(32)
-    await dispatch(before.anchor, [{ deltaY: 300, ctrlKey: true }])
+    await dispatch(before.anchor, [{ deltaY: 150, ctrlKey: true }])
     await page.clock.runFor(32)
     const atBaseline = await metrics()
     near(atBaseline.scale, before.scale, 0.001, 'returned to 1x')
@@ -343,7 +351,7 @@ try {
     const independent = await metrics()
     near(
       independent.scale / matched.scale,
-      Math.exp(0.2),
+      Math.exp(0.4),
       0.01,
       'wheel away from last midpoint zooms within the tail window'
     )
@@ -368,7 +376,7 @@ try {
     const writes = (await probe()).scales.length - initialWrites
     assert.equal(writes, 1, 'one write for mixed wheel input')
     const scale = (await metrics()).scale / before.scale
-    near(scale, Math.exp(0.4), 0.01, 'both wheel deltas contribute to one zoom')
+    near(scale, Math.exp(0.8), 0.01, 'both wheel deltas contribute to one zoom')
     await page.clock.resume()
     report.mixedWheelFrame = { writes, scale }
   }
@@ -377,12 +385,12 @@ try {
     const before = await start()
     const point = before.anchor
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
-    await dispatch(point, [{ deltaY: -100, metaKey: true }])
+    await dispatch(point, [{ deltaY: -75, metaKey: true }])
     await page.clock.runFor(32)
     const afterCmd = await metrics()
     near(
       afterCmd.scale / before.scale,
-      Math.exp(0.2),
+      Math.exp(0.3),
       0.01,
       'independent Cmd wheel'
     )
@@ -406,7 +414,7 @@ try {
     await page.keyboard.down('Control')
     try {
       const { prevented } = await dispatch(point, [
-        { deltaY: -100, ctrlKey: true }
+        { deltaY: -75, ctrlKey: true }
       ])
       assert.deepEqual(prevented, [true])
     } finally {
@@ -416,7 +424,7 @@ try {
     const afterCtrl = await metrics()
     near(
       afterCtrl.scale / afterGesture.scale,
-      Math.exp(0.2),
+      Math.exp(0.3),
       0.01,
       'independent Ctrl wheel after pinch'
     )
@@ -441,7 +449,7 @@ try {
     await page.clock.runFor(120)
     const atEdge = await metrics()
     near(atEdge.scale / before.scale, 3, 0.01, 'wheel starts at 3x')
-    await dispatch(edge, [{ deltaY: 220, ctrlKey: true }])
+    await dispatch(edge, [{ deltaY: 110, ctrlKey: true }])
     await page.clock.runFor(32)
     const damped = await metrics()
     near(
@@ -514,6 +522,82 @@ try {
   }
 
   {
+    const before = await start('?viewer&annotations')
+    const overlay = page.getByTestId('pdf-overlay-page-2')
+    const selectors = [
+      '[data-range-id="zoom-highlight"]',
+      '.hamster-reader__pdf-rect-annotation',
+      '.hamster-reader__drawing-layer'
+    ]
+    for (const selector of selectors) await overlay.locator(selector).waitFor()
+    const highlight = overlay.locator(selectors[0])
+    const beforeWidth = await highlight.evaluate(
+      (node) => node.getBoundingClientRect().width
+    )
+    const observer = await highlight.evaluateHandle((node) => {
+      const state = {
+        writes: 0,
+        observer: new MutationObserver((records) => {
+          state.writes += records.length
+        })
+      }
+      state.observer.observe(node, {
+        attributes: true,
+        attributeFilter: ['width']
+      })
+      return state
+    })
+    const writes = () => observer.evaluate((state) => state.writes)
+    const visible = () =>
+      page.evaluate(
+        (selectors) =>
+          selectors.map((selector) => {
+            const node = document.querySelector(
+              `[data-testid="pdf-overlay-page-2"] ${selector}`
+            )
+            return node ? getComputedStyle(node).visibility : 'hidden'
+          }),
+        selectors
+      )
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    const initialWrites = (await probe()).scales.length
+    for (let index = 0; index < 4; index++) {
+      await dispatch(before.anchor, [{ ctrlKey: true, deltaY: -40 }])
+      await page.clock.runFor(32)
+      assert.deepEqual(await visible(), ['hidden', 'hidden', 'hidden'])
+    }
+    const scaleWrites = (await probe()).scales.length - initialWrites
+    assert.equal(scaleWrites, 4)
+    const hiddenWrites = await writes()
+    assert.equal(hiddenWrites, 0, 'annotation geometry waits for wheel idle')
+    await page.clock.runFor(400)
+    await page.clock.resume()
+    await page.waitForFunction(
+      () => !document.querySelector('[data-pdf-zooming]')
+    )
+    for (const selector of selectors) await overlay.locator(selector).waitFor()
+    assert.deepEqual(await visible(), ['visible', 'visible', 'visible'])
+    const settledWrites = await writes()
+    assert.equal(
+      settledWrites,
+      1,
+      'annotation geometry commits once after zoom'
+    )
+    const afterWidth = await highlight.evaluate(
+      (node) => node.getBoundingClientRect().width
+    )
+    near(
+      afterWidth / beforeWidth,
+      Math.exp(0.64),
+      0.02,
+      'restored annotation is reprojected'
+    )
+    await observer.evaluate((state) => state.observer.disconnect())
+    await observer.dispose()
+    report.annotationGeometry = { scaleWrites, hiddenWrites, settledWrites }
+  }
+
+  {
     const before = await start('')
     await dispatch(before.anchor, [
       { type: 'gesturestart', scale: 1 },
@@ -564,7 +648,7 @@ try {
     near(leftAfter.scrollTop, left.scrollTop, 1, 'other pane scroll')
     near(
       rightAfter.scale / right.scale,
-      Math.exp(0.48),
+      Math.exp(0.96),
       0.012,
       'target pane scale'
     )
