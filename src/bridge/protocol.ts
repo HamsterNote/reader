@@ -8,6 +8,8 @@ import type { OcrCapability, OcrConfig } from './ocrProtocol'
 
 /** 当前协议版本。宿主与 Web 层不一致时以 UNSUPPORTED_VERSION 拒绝。 */
 export const READER_BRIDGE_PROTOCOL_VERSION = 1
+export const READER_HOST_READY_EVENT = 'reader-host-ready'
+export const READER_HOST_HANDSHAKE_TIMEOUT_MS = 8000
 
 /**
  * 桥接消息类型。

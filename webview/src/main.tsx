@@ -22,10 +22,13 @@ import {
   serializeReaderSnapshot,
   type ReaderSnapshot
 } from '../../src/host/readerSnapshot'
-import type {
-  BridgeOpenPayload,
-  BridgeRestorePayload
+import {
+  READER_HOST_HANDSHAKE_TIMEOUT_MS,
+  READER_HOST_READY_EVENT,
+  type BridgeOpenPayload,
+  type BridgeRestorePayload
 } from '../../src/bridge/protocol'
+import type { HostBootstrap } from './diagnostics'
 import type { ReaderEngineSource } from '../../src/types/engineSource'
 import {
   OCR_PROTOCOL,
@@ -57,15 +60,13 @@ async function packagedDocumentSource(
   }
 }
 
-if (window.__READER_NATIVE_PDF__) {
-  startNativePdfSurface(window.__READER_NATIVE_PDF__)
-} else {
-  const rootElement = document.getElementById('reader')
-  if (!rootElement) throw new Error('Missing reader root')
+function startHostedReader(
+  rootElement: HTMLElement,
+  host: HostBootstrap,
+  post: (raw: string) => void
+): void {
   const root = createRoot(rootElement)
   const readerProgress = createRef<ReaderProgressHandle>()
-  const host = window.__READER_HOST__
-  const post = window.ReactNativeWebView?.postMessage
   // 关闭前等待未确认写入的时间上限；超时仍释放，但不声称已保存。
   const FLUSH_PENDING_TIMEOUT_MS = 2000
   const CLOSING_SHIELD_ID = 'reader-closing-shield'
@@ -88,7 +89,7 @@ if (window.__READER_NATIVE_PDF__) {
     )
       return false
     const requestId = (parsed as { requestId?: unknown }).requestId
-    post?.(
+    post(
       pageRenderCensusReply(
         typeof requestId === 'string' ? requestId : undefined
       )
@@ -238,7 +239,7 @@ if (window.__READER_NATIVE_PDF__) {
           <ReaderRootErrorBoundary key={`${document.fileId}:${token}`}>
             <ReaderSurface
               onEngineReady={() => {
-                if (token === generation && activeSessionId !== host?.sessionId)
+                if (token === generation && activeSessionId !== host.sessionId)
                   bridge?.reportDocumentReady()
               }}
               onEngineError={(error) => {
@@ -291,99 +292,93 @@ if (window.__READER_NATIVE_PDF__) {
   }
 
   function makeBridge(sessionId: string) {
-    return host && post
-      ? createWebBridgeClient({
-          sessionId,
-          sourceToken: host.sourceToken,
-          post: (raw) => post(raw),
-          onOpen: (payload) => {
-            generation++
-            descriptor = payload
-            snapshot = null
-            rootElement?.toggleAttribute(
-              'data-host-ocr',
-              payload?.ocrProtocol === OCR_PROTOCOL &&
-                payload.document?.format === 'pdf'
-            )
-            ocr =
-              payload?.document?.format === 'pdf' &&
-              payload.ocrProtocol === OCR_PROTOCOL
-                ? parseOcrConfig(payload.ocr)
-                : undefined
-          },
-          onOcrConfig: (config) => {
-            ocr = config
-            flushSync(() => renderActive?.())
-          },
-          onRestore: (payload) => {
-            snapshot = payload
-            scheduleDisplay()
-          },
-          onDispose: () => {
-            generation++
-            setClosingShield(false)
-            // 宿主已确认未确认写入全部落盘（见 command flush 握手），直接释放引擎。
-            work = work.then(release).catch(() => undefined)
-          },
-          onDrainingChange: (draining) => {
-            // 关闭冲刷期间冻结输入；恢复（resume）时解除。
-            setClosingShield(draining)
-            ocrSuspended = draining
-            flushSync(() => renderActive?.())
-          },
-          onQuiesce: async (report) => {
-            await waitForInputQuiesce()
-            report('document-work')
-            await work
-            report('stable-progress')
-            await readerProgress.current?.flush()
-          },
-          onError: (error) => {
-            if (error.code === 'REVISION_MISMATCH') return
-            let notice = document.getElementById('reader-save-error')
-            if (!notice) {
-              notice = document.createElement('div')
-              notice.id = 'reader-save-error'
-              notice.setAttribute('role', 'alert')
-              document.body.appendChild(notice)
-            }
-            notice.textContent = error.message
-          }
-        })
-      : null
+    return createWebBridgeClient({
+      sessionId,
+      sourceToken: host.sourceToken,
+      post: (raw) => post(raw),
+      onOpen: (payload) => {
+        generation++
+        descriptor = payload
+        snapshot = null
+        rootElement.toggleAttribute(
+          'data-host-ocr',
+          payload?.ocrProtocol === OCR_PROTOCOL &&
+            payload.document?.format === 'pdf'
+        )
+        ocr =
+          payload?.document?.format === 'pdf' &&
+          payload.ocrProtocol === OCR_PROTOCOL
+            ? parseOcrConfig(payload.ocr)
+            : undefined
+      },
+      onOcrConfig: (config) => {
+        ocr = config
+        flushSync(() => renderActive?.())
+      },
+      onRestore: (payload) => {
+        snapshot = payload
+        scheduleDisplay()
+      },
+      onDispose: () => {
+        generation++
+        setClosingShield(false)
+        // 宿主已确认未确认写入全部落盘（见 command flush 握手），直接释放引擎。
+        work = work.then(release).catch(() => undefined)
+      },
+      onDrainingChange: (draining) => {
+        // 关闭冲刷期间冻结输入；恢复（resume）时解除。
+        setClosingShield(draining)
+        ocrSuspended = draining
+        flushSync(() => renderActive?.())
+      },
+      onQuiesce: async (report) => {
+        await waitForInputQuiesce()
+        report('document-work')
+        await work
+        report('stable-progress')
+        await readerProgress.current?.flush()
+      },
+      onError: (error) => {
+        if (error.code === 'REVISION_MISMATCH') return
+        let notice = document.getElementById('reader-save-error')
+        if (!notice) {
+          notice = document.createElement('div')
+          notice.id = 'reader-save-error'
+          notice.setAttribute('role', 'alert')
+          document.body.appendChild(notice)
+        }
+        notice.textContent = error.message
+      }
+    })
   }
-  let activeSessionId = host?.sessionId ?? ''
+  let activeSessionId = host.sessionId
   let bridge = makeBridge(activeSessionId)
   const replacedSessions = new Set([activeSessionId])
-  if (bridge) {
-    listenHostMessages((message) => {
-      // HAM-278 组 1：census 请求不走桥协议，先在本层回应，避免被当成
-      // 非法桥消息拒绝（Web 对照需要拿到正计数才能自证计数器有效）。
-      if (respondToPageRenderCensusRequest(message)) return
-      const replacement =
-        host &&
-        parseReaderSessionReplacement(message, {
-          sessionId: activeSessionId,
-          sourceToken: host.sourceToken
-        })
-      if (replacement && !replacedSessions.has(replacement.sessionId)) {
-        // Host only sends this after the old close/ACK barrier. Old messages are
-        // rejected by the fresh client; document rendering remains serialized.
-        generation++
-        descriptor = null
-        snapshot = null
-        bridge?.dispose()
-        work = work.then(release)
-        activeSessionId = replacement.sessionId
-        replacedSessions.add(activeSessionId)
-        bridge = makeBridge(activeSessionId)
-        bridge?.start()
-        return
-      }
-      bridge?.handleMessage(message)
+  listenHostMessages((message) => {
+    // HAM-278 组 1：census 请求不走桥协议，先在本层回应，避免被当成
+    // 非法桥消息拒绝（Web 对照需要拿到正计数才能自证计数器有效）。
+    if (respondToPageRenderCensusRequest(message)) return
+    const replacement = parseReaderSessionReplacement(message, {
+      sessionId: activeSessionId,
+      sourceToken: host.sourceToken
     })
-    bridge.start()
-  } else root.render(<div role='alert'>未连接阅读宿主</div>)
+    if (replacement && !replacedSessions.has(replacement.sessionId)) {
+      // Host only sends this after the old close/ACK barrier. Old messages are
+      // rejected by the fresh client; document rendering remains serialized.
+      generation++
+      descriptor = null
+      snapshot = null
+      bridge.dispose()
+      work = work.then(release)
+      activeSessionId = replacement.sessionId
+      replacedSessions.add(activeSessionId)
+      bridge = makeBridge(activeSessionId)
+      bridge.start()
+      return
+    }
+    bridge.handleMessage(message)
+  })
+  bridge.start()
 
   // Hidden-page work is best effort; only bridge acknowledgements confirm persistence.
   let backgroundWork: Promise<unknown> = Promise.resolve()
@@ -402,4 +397,30 @@ if (window.__READER_NATIVE_PDF__) {
     if (document.visibilityState === 'hidden') flushBackground()
   })
   window.addEventListener('pagehide', flushBackground)
+}
+
+if (window.__READER_NATIVE_PDF__) {
+  startNativePdfSurface(window.__READER_NATIVE_PDF__)
+} else {
+  const rootElement = document.getElementById('reader')
+  if (!rootElement) throw new Error('Missing reader root')
+  const timeout = window.setTimeout(() => {
+    const notice = document.createElement('div')
+    notice.setAttribute('role', 'alert')
+    notice.textContent = '未连接阅读宿主'
+    rootElement.appendChild(notice)
+  }, READER_HOST_HANDSHAKE_TIMEOUT_MS)
+
+  // Android may supply the bootstrap after the reader bundle has evaluated.
+  const connect = () => {
+    const host = window.__READER_HOST__
+    const transport = window.ReactNativeWebView
+    if (!host || typeof transport?.postMessage !== 'function') return
+    window.removeEventListener(READER_HOST_READY_EVENT, connect)
+    window.clearTimeout(timeout)
+    rootElement.replaceChildren()
+    startHostedReader(rootElement, host, (raw) => transport.postMessage(raw))
+  }
+  window.addEventListener(READER_HOST_READY_EVENT, connect)
+  connect()
 }

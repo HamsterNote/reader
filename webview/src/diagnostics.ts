@@ -6,7 +6,7 @@ import { listenHostMessages } from './hostMessageChannel'
 import { readPackagedAsset, readPackagedText } from './packagedAsset'
 import { createPdfWorkerFromAsset } from './pdfWorker'
 
-type HostBootstrap = {
+export type HostBootstrap = {
   readonly sessionId: string
   readonly sourceToken: string
 }

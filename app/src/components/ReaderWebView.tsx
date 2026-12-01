@@ -27,7 +27,11 @@ import {
   type WebViewProps
 } from 'react-native-webview'
 
-import { READER_BRIDGE_PROTOCOL_VERSION } from '../../../src/bridge/protocol'
+import {
+  READER_BRIDGE_PROTOCOL_VERSION,
+  READER_HOST_HANDSHAKE_TIMEOUT_MS,
+  READER_HOST_READY_EVENT
+} from '../../../src/bridge/protocol'
 import {
   OCR_PROTOCOL,
   ocrRecord,
@@ -82,7 +86,6 @@ type ReaderWebViewProps = {
 
 type HostState = 'loading' | 'connected' | 'error'
 
-const HANDSHAKE_TIMEOUT_MS = 8000
 // The pinned iOS patch uses this full list to suppress WKContentView menus,
 // without installing react-native-webview's custom long-press recognizer.
 const SUPPRESSED_READER_MENU_ITEMS: WebViewProps['suppressMenuItems'] = [
@@ -112,6 +115,7 @@ function buildBootstrapScript(sessionId: string, sourceToken: string): string {
       publicationScripts: false,
       allowExternalNavigation: false
     });
+    window.dispatchEvent(new Event(${JSON.stringify(READER_HOST_READY_EVENT)}));
     true;
   `
 }
@@ -154,7 +158,8 @@ export const ReaderWebView = forwardRef<
   const handoffRef = useRef(handoff)
   handoffRef.current = handoff
   const openedRef = useRef(false)
-  const androidPdf = Platform.OS === 'android' && record.format === 'pdf'
+  const android = Platform.OS === 'android'
+  const androidPdf = android && record.format === 'pdf'
   const [internalOcr, setInternalOcr] = useState(false)
   const [ocrNegotiated, setOcrNegotiated] = useState(false)
   const ocrConfig = ocr ?? internalOcr
@@ -170,6 +175,7 @@ export const ReaderWebView = forwardRef<
   const generatedSourceToken = useMemo(() => randomUUID(), [])
   const sessionId = providedSessionId ?? generatedSessionId
   const sourceToken = providedSourceToken ?? generatedSourceToken
+  const bootstrap = buildBootstrapScript(sessionId, sourceToken)
 
   // 关闭握手入口：UI 先 await close()，成功后才允许卸载 WebView。
   useImperativeHandle(
@@ -284,7 +290,7 @@ export const ReaderWebView = forwardRef<
       if (openedRef.current) return
       setState('error')
       setStatusText('WebView 未完成握手（8 秒超时）')
-    }, HANDSHAKE_TIMEOUT_MS)
+    }, READER_HOST_HANDSHAKE_TIMEOUT_MS)
     return () => {
       clearTimeout(timer)
     }
@@ -397,10 +403,11 @@ export const ReaderWebView = forwardRef<
             key={`${record.fileId}-${generation}`}
             source={{ uri: entryUrl }}
             originWhitelist={['*']}
-            injectedJavaScriptBeforeContentLoaded={buildBootstrapScript(
-              sessionId,
-              sourceToken
-            )}
+            // Android's onPageStarted evaluation can miss the new document.
+            injectedJavaScriptBeforeContentLoaded={
+              android ? undefined : bootstrap
+            }
+            injectedJavaScript={android ? bootstrap : undefined}
             javaScriptEnabled
             domStorageEnabled
             allowFileAccess

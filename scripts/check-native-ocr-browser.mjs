@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { copyFile, cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { chromium } from 'playwright'
 import { expect } from 'playwright/test'
 import { createServer } from 'vite'
 
 const root = resolve(import.meta.dirname, '..')
+const packaged = process.argv.includes('--packaged')
 const fixturePath = resolve(root, 'test/fixtures/pdf/native-ocr-scan.pdf')
 const fixture = JSON.parse(
   await readFile(
@@ -112,10 +115,17 @@ async function verifySelection(page) {
 }
 
 let browser
+let staged
 try {
   await server.listen()
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+  browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      ...(packaged ? ['--allow-file-access-from-files'] : [])
+    ]
+  })
   console.log(
     `Chromium ${browser.version()}, scan PDF SHA-256 ${fixture.sha256}`
   )
@@ -148,6 +158,27 @@ try {
   const webview = await browser.newPage({
     viewport: { width: 920, height: 900 }
   })
+  let webviewUrl = `${origin}/webview/`
+  if (packaged) {
+    staged = await mkdtemp(resolve(tmpdir(), 'reader-ocr-browser-'))
+    const dist = resolve(root, 'webview-dist')
+    const manifest = JSON.parse(
+      await readFile(resolve(dist, 'asset-manifest.json'), 'utf8')
+    )
+    const session = resolve(
+      staged,
+      'reader-sessions',
+      'ocr-fixture',
+      manifest.buildId
+    )
+    await cp(dist, session, { recursive: true })
+    await copyFile(fixturePath, resolve(session, 'native-ocr-scan.pdf'))
+    webviewUrl = pathToFileURL(resolve(session, 'index.html')).href
+    await webview.context().setOffline(true)
+    console.log(
+      `Packaged file entry, build ${manifest.buildId}, Chromium offline`
+    )
+  }
   webview.on('pageerror', (error) => errors.push(error.message))
   await webview.route('**/webview/native-ocr-scan.pdf', (route) =>
     route.fulfill({
@@ -181,7 +212,6 @@ try {
         )
       }
       window.ocrTest = { send, messages: [], confirmed: null }
-      window.__READER_HOST__ = { sessionId, sourceToken }
       window.ReactNativeWebView = {
         postMessage(raw) {
           const message = JSON.parse(raw)
@@ -238,10 +268,36 @@ try {
           }
         }
       }
+      window.ocrTest.injectHost = () => {
+        window.__READER_HOST__ = { sessionId, sourceToken }
+        window.dispatchEvent(new Event('reader-host-ready'))
+      }
     },
     { texts }
   )
-  await webview.goto(`${origin}/webview/`)
+  // RN WebView runs injectedJavaScript onPageFinished, after the bundle.
+  async function injectAfterLoad() {
+    assert.deepEqual(
+      await webview.evaluate(() => ({
+        bootstrap: window.__READER_HOST__,
+        messages: window.ocrTest.messages.length
+      })),
+      { bootstrap: undefined, messages: 0 }
+    )
+    await webview.evaluate(() => {
+      window.ocrTest.injectHost()
+      window.ocrTest.injectHost()
+    })
+    assert.equal(
+      await webview.evaluate(
+        () =>
+          window.ocrTest.messages.filter(({ type }) => type === 'ready').length
+      ),
+      1
+    )
+  }
+  await webview.goto(webviewUrl)
+  await injectAfterLoad()
   await expect(webview.locator('.pdfViewer canvas').first()).toBeVisible({
     timeout: 30_000
   })
@@ -271,6 +327,7 @@ try {
     () => sessionStorage.getItem('ocr-confirmed') !== null
   )
   await webview.reload()
+  await injectAfterLoad()
   await verifySelection(webview)
   assert.equal(
     await webview.evaluate(
@@ -282,9 +339,10 @@ try {
   )
   assert.deepEqual(errors, [])
   console.log(
-    'PASS simulated Android host, OCR enable without reopen, PNG bridge, coordinates, selection, page-1 event, ACK and reopen without recognition'
+    'PASS simulated Android post-load bootstrap, one ready per document, PNG bridge, coordinates, selection, page-1 event, ACK and reopen without recognition'
   )
 } finally {
   await browser?.close()
   await server.close()
+  if (staged) await rm(staged, { recursive: true, force: true })
 }
