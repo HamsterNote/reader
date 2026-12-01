@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import react from '@vitejs/plugin-react'
+import { chromium } from 'playwright'
+import { expect } from 'playwright/test'
+import { createServer } from 'vite'
+
+const root = resolve(import.meta.dirname, '..')
+const fixturePath = resolve(root, 'test/fixtures/pdf/native-ocr-scan.pdf')
+const fixture = JSON.parse(
+  await readFile(
+    resolve(root, 'test/fixtures/pdf/native-ocr-scan.json'),
+    'utf8'
+  )
+)
+assert.equal(
+  createHash('sha256')
+    .update(await readFile(fixturePath))
+    .digest('hex'),
+  fixture.sha256
+)
+const texts = fixture.lines.map(
+  ({ text, rect: [left, top, right, bottom] }, index) => ({
+    id: `line-${index}`,
+    content: text,
+    polygon: [
+      [left, top],
+      [right, top],
+      [right, bottom],
+      [left, bottom]
+    ]
+  })
+)
+const server = await createServer({
+  configFile: false,
+  root,
+  plugins: [react()],
+  resolve: {
+    alias: {
+      '@hamster-note/reader': resolve(root, 'src/index.ts'),
+      '@hamster-note/image-parser': resolve(
+        root,
+        'test/browser/native-ocr-parser.ts'
+      )
+    }
+  },
+  optimizeDeps: {
+    entries: ['test/browser/native-ocr.html', 'webview/index.html']
+  },
+  server: {
+    host: '127.0.0.1',
+    port: 0,
+    watch: {
+      ignored: [
+        '**/webview-dist/**',
+        '**/app/android/**',
+        '**/app/modules/**/build/**'
+      ]
+    }
+  }
+})
+
+async function verifySelection(page) {
+  const layer = page.getByTestId('pdf-ocr-page-1')
+  await expect(layer).toBeVisible({ timeout: 30_000 })
+  const sheet = page.locator('.pdfViewer .page').filter({ has: layer })
+  await expect(sheet.locator('canvas').first()).toBeVisible({ timeout: 30_000 })
+  await expect(layer.locator('[data-selection-start-offset]')).toHaveCount(3)
+  for (const {
+    text,
+    rect: [left, top, right, bottom]
+  } of fixture.lines) {
+    const line = layer.getByText(text, { exact: true })
+    const measured = await line.evaluate((node) => {
+      const overlay = node.closest('[data-testid="pdf-ocr-page-1"]')
+      const sheetBox = overlay.getBoundingClientRect()
+      const box = node.getBoundingClientRect()
+      const y = box.top + box.height / 2
+      return {
+        x: (box.left + box.width / 2 - sheetBox.left) / sheetBox.width,
+        y: (y - sheetBox.top) / sheetBox.height,
+        points: [box.left + 1, box.right - 1, y]
+      }
+    })
+    assert(measured.x >= left && measured.x <= right, `${text} x=${measured.x}`)
+    assert(measured.y >= top && measured.y <= bottom, `${text} y=${measured.y}`)
+    const [from, to, y] = measured.points
+    await page.mouse.move(from, y)
+    await page.mouse.down()
+    await page.mouse.move(to, y, { steps: 12 })
+    await page.mouse.up()
+    await expect
+      .poll(() => page.evaluate(() => getSelection().toString().trim()))
+      .toBe(text)
+  }
+  const blankHit = await layer.evaluate((node, [x, y]) => {
+    const rect = node.getBoundingClientRect()
+    return Boolean(
+      document
+        .elementFromPoint(
+          rect.left + x * rect.width,
+          rect.top + y * rect.height
+        )
+        ?.closest(
+          '[data-testid="pdf-ocr-page-1"] [data-selection-start-offset]'
+        )
+    )
+  }, fixture.blank)
+  assert.equal(blankHit, false)
+}
+
+let browser
+try {
+  await server.listen()
+  const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+  console.log(
+    `Chromium ${browser.version()}, scan PDF SHA-256 ${fixture.sha256}`
+  )
+
+  const desktop = await browser.newPage({
+    viewport: { width: 920, height: 900 }
+  })
+  const errors = []
+  desktop.on('pageerror', (error) => errors.push(error.message))
+  await desktop.goto(`${origin}/test/browser/native-ocr.html`)
+  await expect(desktop.locator('body')).toHaveAttribute(
+    'data-pdf-text',
+    '[[],[],["Text layer control"]]'
+  )
+  await expect(desktop.locator('body')).toHaveAttribute(
+    'data-ocr-parser',
+    'ImageParser.encode',
+    { timeout: 30_000 }
+  )
+  await verifySelection(desktop)
+  assert.equal(
+    await desktop.evaluate(() => window.ReactNativeWebView),
+    undefined
+  )
+  console.log(
+    'PASS desktop ImageParser.encode fallback, raster/text-layer controls, OCR coordinates, all three selections, blank area'
+  )
+  await desktop.close()
+
+  const webview = await browser.newPage({
+    viewport: { width: 920, height: 900 }
+  })
+  webview.on('pageerror', (error) => errors.push(error.message))
+  await webview.route('**/webview/native-ocr-scan.pdf', (route) =>
+    route.fulfill({
+      path: fixturePath,
+      contentType: 'application/pdf'
+    })
+  )
+  await webview.route('**/webview/pdfjs/pdf.worker.min.mjs', (route) =>
+    route.fulfill({
+      path: resolve(root, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
+      contentType: 'text/javascript'
+    })
+  )
+  await webview.addInitScript(
+    ({ texts }) => {
+      const sessionId = 'ocr-browser-session'
+      const sourceToken = 'ocr-browser-token'
+      let hostCounter = 0
+      const send = (type, payload, requestId = `host-${++hostCounter}`) => {
+        // Android RN WebView dispatches on document.
+        document.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              version: 1,
+              sessionId,
+              requestId,
+              type,
+              payload
+            })
+          })
+        )
+      }
+      window.ocrTest = { send, messages: [], confirmed: null }
+      window.__READER_HOST__ = { sessionId, sourceToken }
+      window.ReactNativeWebView = {
+        postMessage(raw) {
+          const message = JSON.parse(raw)
+          window.ocrTest.messages.push(message)
+          if (
+            message.sourceToken !== sourceToken ||
+            message.sessionId !== sessionId
+          )
+            throw new Error('Incorrect OCR bridge envelope')
+          if (message.type === 'ready') {
+            if (message.payload.ocrProtocol !== 1)
+              throw new Error('OCR capability absent')
+            const confirmed = JSON.parse(
+              sessionStorage.getItem('ocr-confirmed') ?? 'null'
+            )
+            send('open', {
+              document: {
+                fileId: 'ocr-fixture',
+                format: 'pdf',
+                fileUrl: 'native-ocr-scan.pdf'
+              },
+              ocrProtocol: 1,
+              ocr: confirmed ? { enabled: true, pages: [1] } : false,
+              nativeOcr: { protocol: 1, locale: 'multilingual' }
+            })
+            send(
+              'restore',
+              confirmed ?? { revision: 0, data: null, progress: null }
+            )
+          } else if (message.type === 'ocr-request') {
+            const { mimeType, locale, chunkCount, chunkIndex, imageBase64 } =
+              message.payload
+            if (
+              mimeType !== 'image/png' ||
+              locale !== 'multilingual' ||
+              chunkCount !== 1 ||
+              chunkIndex !== 0 ||
+              !imageBase64.startsWith('iVBOR')
+            )
+              throw new Error('Incorrect OCR PNG payload')
+            send(
+              'ocr-response',
+              { ok: true, engine: 'mlkit-chinese-bundled', locale, texts },
+              message.requestId
+            )
+          } else if (message.type === 'change') {
+            const { data, revision } = message.payload
+            if (data?.readerData?.ocrTexts?.[1]?.length === 3)
+              sessionStorage.setItem(
+                'ocr-confirmed',
+                JSON.stringify({ data, revision, progress: null })
+              )
+            send('ack', { revision, requestId: message.requestId })
+          }
+        }
+      }
+    },
+    { texts }
+  )
+  await webview.goto(`${origin}/webview/`)
+  await expect(webview.locator('.pdfViewer canvas').first()).toBeVisible({
+    timeout: 30_000
+  })
+  await expect(webview.getByTestId('pdf-ocr-page-1')).toHaveCount(0)
+  await webview.evaluate(() =>
+    window.ocrTest.send('ocr-config', { ocr: { enabled: true, pages: [1] } })
+  )
+  await verifySelection(webview)
+  await expect
+    .poll(() =>
+      webview.evaluate(() => {
+        return window.ocrTest.messages
+          .filter(({ type }) => type === 'ocr-event')
+          .map(({ payload }) => [
+            payload.kind,
+            payload.pageNumber,
+            payload.texts.length
+          ])
+      })
+    )
+    .toEqual([['texts', 1, 3]])
+  assert.equal(
+    await webview.locator('body').getAttribute('data-ocr-parser'),
+    null
+  )
+  await webview.waitForFunction(
+    () => sessionStorage.getItem('ocr-confirmed') !== null
+  )
+  await webview.reload()
+  await verifySelection(webview)
+  assert.equal(
+    await webview.evaluate(
+      () =>
+        window.ocrTest.messages.filter(({ type }) => type === 'ocr-request')
+          .length
+    ),
+    0
+  )
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS simulated Android host, OCR enable without reopen, PNG bridge, coordinates, selection, page-1 event, ACK and reopen without recognition'
+  )
+} finally {
+  await browser?.close()
+  await server.close()
+}

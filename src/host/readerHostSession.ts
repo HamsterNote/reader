@@ -94,7 +94,9 @@ export function createReaderHostSession(
     requestId: nextRequestId('open'),
     type: 'open',
     payload: {
-      ...ocr?.negotiate(ready),
+      ...(ready.version === READER_BRIDGE_PROTOCOL_VERSION
+        ? ocr?.negotiate(ready)
+        : undefined),
       document: {
         fileId: options.descriptor.fileId,
         format: options.descriptor.format,
@@ -169,7 +171,6 @@ export function createReaderHostSession(
       // 随后状态机返回最后确认快照，顺序固定为 open → restore。
       if (
         type === 'ready' &&
-        version === READER_BRIDGE_PROTOCOL_VERSION &&
         !closing &&
         !(transport.message.payload as { flushRequestId?: unknown } | null)
           ?.flushRequestId

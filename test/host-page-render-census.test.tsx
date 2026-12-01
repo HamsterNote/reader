@@ -30,6 +30,7 @@ vi.mock('react-native', () => {
     TouchableOpacity: Container,
     ActivityIndicator: () => <span>loading</span>,
     AppState: { addEventListener: () => ({ remove: vi.fn() }) },
+    Platform: { OS: 'ios' },
     Alert: { alert: vi.fn() },
     Linking: { openURL: vi.fn() },
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} }
@@ -46,8 +47,10 @@ vi.mock('react-native-webview', async () => {
   }
 })
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'census-test-id' }))
+vi.mock('../app/modules/reader-pdf', () => ({ readerOcrModule: null }))
 vi.mock('../src/host/readerHostSession', () => ({
   createReaderHostSession: () => ({
+    configureOcr: vi.fn(),
     handleRawMessage: host.handleRawMessage,
     dispose: vi.fn()
   })

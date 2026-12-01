@@ -22,11 +22,8 @@ import {
 import { WebView } from 'react-native-webview'
 import { randomUUID } from 'expo-crypto'
 import * as FileSystem from 'expo-file-system/legacy'
-import {
-  ReaderPdfView,
-  readerPdfModule,
-  readerVisionProvider
-} from '../../modules/reader-pdf'
+import { ReaderPdfView, readerPdfModule } from '../../modules/reader-pdf'
+import { createOcrPageProvider } from '../../../src/bridge/ocrPage'
 import type {
   HostDocumentRecord,
   ReaderDataStore
@@ -670,6 +667,12 @@ type Props = {
   onOcrTextsChange?: (pageNumber: number, texts: IntermediateText[]) => void
 }
 /** iOS local PDF Layout, with Web retained for canonical text and popovers. */
+const recognizeWithVision =
+  readerPdfModule?.recognizePage?.bind(readerPdfModule)
+const visionProvider = recognizeWithVision
+  ? createOcrPageProvider(recognizeWithVision)
+  : undefined
+
 export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
   function NativePdfReader(
     {
@@ -1610,7 +1613,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     }
     const ocrRuntime: NativeOcrRuntime = {
       fileId: record.fileId,
-      extraOCR: extraOCR ?? readerVisionProvider,
+      extraOCR: extraOCR ?? visionProvider,
       pageMetrics: pageMetrics.current,
       canonicalDelivery,
       enqueue,
