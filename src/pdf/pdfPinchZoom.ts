@@ -1,5 +1,5 @@
 /**
- * HAM-414：PDF Layout 自研双指缩放控制器。
+ * PDF Layout 缩放控制器（触摸、修饰键滚轮与 Safari 触控板）。
  *
  * 只调用 PDF.js 的 scale 渲染能力（写 currentScale），自己识别触点、
  * 计算锚点/平移/回弹与 1× 落点。PDF.js 内建的触控缩放入口在
@@ -65,10 +65,20 @@ type Anchor = {
   y: number
 }
 
-type PinchState = {
-  ids: [number, number]
-  startDistance: number
-  currentDistance: number
+type TrackpadPosition = { point: Point; at: number }
+type TrackpadWheel = TrackpadPosition & { startScale: number }
+
+type ZoomInput =
+  | { type: 'touch'; ids: [number, number]; startDistance: number }
+  | { type: 'wheel'; anchorPoint: Point; trackpadWheel: TrackpadWheel | null }
+  | {
+      type: 'gesture'
+      startFactor: number
+      scaleBeforeTrackpadWheel?: number
+    }
+
+type ZoomState = {
+  input: ZoomInput
   startScale: number
   baseline: number
   anchor: Anchor
@@ -88,8 +98,22 @@ const TOUCH_ACTION_BASE = 'pan-x pan-y'
 const TOUCH_ACTION_ZOOMED = 'none'
 const PAN_THRESHOLD = 6
 const CLICK_SUPPRESS_MS = 500
+const WHEEL_IDLE_MS = 160
+const WHEEL_LINE_PIXELS = 16
+const WHEEL_SCALE_PER_PIXEL = 0.002
+const TRACKPAD_PAIR_MS = 48
+const TRACKPAD_PAIR_RADIUS = 12
+
+type TrackpadGestureEvent = MouseEvent & { scale: number }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+const matchesTrackpadWheel = (
+  sample: TrackpadPosition,
+  point: Point,
+  at: number
+) =>
+  at - sample.at <= TRACKPAD_PAIR_MS &&
+  distance(sample.point, point) <= TRACKPAD_PAIR_RADIUS
 const midpoint = (a: Point, b: Point): Point => ({
   x: (a.x + b.x) / 2,
   y: (a.y + b.y) / 2
@@ -98,6 +122,14 @@ const toPoint = (touch: Touch): Point => ({
   x: touch.clientX,
   y: touch.clientY
 })
+
+const wheelDeltaPixels = (event: WheelEvent, pageHeight: number) => {
+  const mode = event.deltaMode
+  if (mode === WheelEvent.DOM_DELTA_LINE)
+    return event.deltaY * WHEEL_LINE_PIXELS
+  if (mode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * pageHeight
+  return event.deltaY
+}
 
 function touchById(
   list: TouchList | readonly Touch[],
@@ -122,16 +154,21 @@ export function createPdfPinchZoom(
   options: PdfPinchZoomOptions
 ): PdfPinchZoomController {
   const { container, content } = options
+  const doc = container.ownerDocument
   // 页面测量会被 content 上的临时位移影响，统一在这里记录当前位移。
   let overscroll: Point = { x: 0, y: 0 }
 
-  let pinch: PinchState | null = null
+  let zoom: ZoomState | null = null
   let pan: PanState | null = null
   // 本容器接管过的触点；全部抬起前不再开启新会话。
   const ownedIds = new Set<number>()
   let consumed = false
   let reboundFrame = 0
-  let pinchFrame = 0
+  let zoomFrame = 0
+  let finishAfterFrame = false
+  let wheelTimer: ReturnType<typeof setTimeout> | undefined
+  let trackpadTail: TrackpadPosition | null = null
+  let controlHeld = false
   let touchAction: string | null = null
   let active = false
   let clickSuppressUntil = 0
@@ -197,7 +234,7 @@ export function createPdfPinchZoom(
   }
 
   const endGestureIfIdle = () => {
-    if (pinch || pan || reboundFrame) return
+    if (zoom || pan || reboundFrame) return
     setActive(false)
   }
 
@@ -311,7 +348,7 @@ export function createPdfPinchZoom(
     return { pageNumber: best.pageNumber, x: x!, y: y! }
   }
 
-  const pinScale = (state: PinchState, mid: Point) => {
+  const pinScale = (state: ZoomState, mid: Point) => {
     const pdfViewer = viewer()
     if (!pdfViewer) return
     const pageView = pdfViewer.getPageView(state.anchor.pageNumber - 1)
@@ -327,44 +364,45 @@ export function createPdfPinchZoom(
     )
   }
 
-  const applyPinch = () => {
-    const state = pinch
+  const applyZoom = () => {
+    const state = zoom
     const pdfViewer = viewer()
     if (!state || !pdfViewer) return
-    const target = pinchTargetScale(
-      state.startScale,
-      state.startDistance,
-      state.currentDistance,
-      state.baseline
-    )
-    state.targetScale = target
-    if (Math.abs(pdfViewer.currentScale - target) > 0.0005)
-      pdfViewer.currentScale = target
+    const { input, lastMid, targetScale } = state
+    if (
+      input.type === 'wheel' &&
+      (input.anchorPoint.x !== lastMid.x || input.anchorPoint.y !== lastMid.y)
+    ) {
+      state.anchor = resolveAnchor(pdfViewer, lastMid) ?? state.anchor
+      input.anchorPoint = lastMid
+    }
+    if (Math.abs(pdfViewer.currentScale - targetScale) > 0.0005)
+      pdfViewer.currentScale = targetScale
     pinScale(state, state.lastMid)
     syncTouchAction()
   }
 
-  const schedulePinch = () => {
-    if (pinchFrame) return
-    pinchFrame = requestAnimationFrame(() => {
-      pinchFrame = 0
-      applyPinch()
+  const scheduleZoom = () => {
+    if (zoomFrame) return
+    zoomFrame = requestAnimationFrame(() => {
+      zoomFrame = 0
+      applyZoom()
+      if (finishAfterFrame) finishZoom(false)
     })
   }
 
-  const cancelPinchFrame = () => {
-    if (pinchFrame) cancelAnimationFrame(pinchFrame)
-    pinchFrame = 0
+  const cancelZoomFrame = () => {
+    if (zoomFrame) cancelAnimationFrame(zoomFrame)
+    zoomFrame = 0
+    finishAfterFrame = false
   }
 
-  /** 抬指与最后一帧落在同一帧时，先应用已收到的移动再结束。 */
-  const flushPinchFrame = () => {
-    if (!pinchFrame || !pinch) return
-    cancelPinchFrame()
-    applyPinch()
+  const clearWheelTimer = () => {
+    clearTimeout(wheelTimer)
+    wheelTimer = undefined
   }
 
-  const landBaseline = (state: PinchState) => {
+  const landBaseline = (state: ZoomState) => {
     const pdfViewer = viewer()
     if (!pdfViewer) return
     container.scrollLeft = 0
@@ -404,12 +442,14 @@ export function createPdfPinchZoom(
     endGestureIfIdle()
   }
 
-  const finishPinch = (cancelled: boolean) => {
-    const state = pinch
+  const finishZoom = (cancelled: boolean) => {
+    const state = zoom
     if (!state) return
-    if (!cancelled) flushPinchFrame()
-    pinch = null
-    cancelPinchFrame()
+    // The next input can arrive before the current zoom's last frame.
+    if (!cancelled && zoomFrame) applyZoom()
+    zoom = null
+    cancelZoomFrame()
+    clearWheelTimer()
     const pdfViewer = viewer()
     if (cancelled) {
       // 系统取消：回到手势开始前的稳定倍率与位置，且不抑制下一次点击。
@@ -427,27 +467,24 @@ export function createPdfPinchZoom(
     }
     syncTouchAction()
     if (cancelled) clickSuppressUntil = 0
-    else clickSuppressUntil = performance.now() + CLICK_SUPPRESS_MS
+    else if (state.input.type === 'touch')
+      clickSuppressUntil = performance.now() + CLICK_SUPPRESS_MS
     settleOverscroll()
   }
 
-  const beginPinch = (first: Touch, second: Touch): boolean => {
+  const beginZoom = (mid: Point, input: ZoomInput): boolean => {
     const pdfViewer = viewer()
     if (!pdfViewer || !enabled()) return false
     // 进行中的显式拖拽（本栏手柄/宿主拖拽）优先完成当前序列。
     if (hasBlockingPdfInputClaim(readerRoot())) return false
-    const mid = midpoint(toPoint(first), toPoint(second))
     const anchor = resolveAnchor(pdfViewer, mid)
     if (!anchor) return false
     // 已确定接管，取消其它输入：矩形/绘图草稿、手柄与宿主拖拽。
     cancelBodyInputs()
     stopRebound()
     pan = null
-    const startDistance = Math.max(1, distance(toPoint(first), toPoint(second)))
-    pinch = {
-      ids: [first.identifier, second.identifier],
-      startDistance,
-      currentDistance: startDistance,
+    zoom = {
+      input,
       startScale: pdfViewer.currentScale,
       baseline: baseline(),
       anchor,
@@ -485,6 +522,154 @@ export function createPdfPinchZoom(
     if (event.cancelable) event.preventDefault()
   }
 
+  const finishDesktopZoom = () => {
+    if (zoomFrame) finishAfterFrame = true
+    else finishZoom(false)
+  }
+
+  const onControlKey = (event: KeyboardEvent) => {
+    if (event.key === 'Control') controlHeld = event.ctrlKey
+  }
+
+  const onWindowBlur = () => {
+    controlHeld = false
+    trackpadTail = null
+  }
+
+  const trackpadSample = (
+    event: WheelEvent,
+    point: Point
+  ): TrackpadPosition | null => {
+    // Trackpad-generated Ctrl+wheel carries ctrlKey without a Control keydown.
+    if (
+      controlHeld ||
+      !event.ctrlKey ||
+      event.metaKey ||
+      event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+      !event.deltaY
+    )
+      return null
+    return { point, at: performance.now() }
+  }
+
+  const isCompanionWheel = (sample: TrackpadPosition) => {
+    if (zoom?.input.type === 'gesture' && !finishAfterFrame)
+      return distance(zoom.lastMid, sample.point) <= TRACKPAD_PAIR_RADIUS
+    return (
+      trackpadTail !== null &&
+      matchesTrackpadWheel(trackpadTail, sample.point, sample.at)
+    )
+  }
+
+  const onWheel = (event: WheelEvent) => {
+    if (event.defaultPrevented) return
+    if (!event.ctrlKey && !event.metaKey) {
+      // Complete the 1x landing before native scrolling moves the document.
+      if (zoom?.input.type === 'wheel') finishZoom(false)
+      trackpadTail = null
+      return
+    }
+    if (zoom?.input.type === 'touch' || ownedIds.size) return
+    const mid = { x: event.clientX, y: event.clientY }
+    const sample = trackpadSample(event, mid)
+    if (sample && isCompanionWheel(sample)) {
+      prevent(event)
+      return
+    }
+    const delta = wheelDeltaPixels(event, container.clientHeight)
+    if (!Number.isFinite(delta) || !delta) return
+    if (zoom?.input.type === 'gesture') finishZoom(false)
+    trackpadTail = null
+    if (
+      !zoom &&
+      !beginZoom(mid, {
+        type: 'wheel',
+        anchorPoint: mid,
+        trackpadWheel: null
+      })
+    )
+      return
+    const state = zoom!
+    prevent(event)
+    state.lastMid = mid
+    if (state.input.type === 'wheel') {
+      // Restart pairing at the latest Ctrl-only sequence, carrying any
+      // independent wheel input already queued in this frame.
+      const startScale =
+        state.input.trackpadWheel?.startScale ?? state.targetScale
+      state.input.trackpadWheel = sample ? { ...sample, startScale } : null
+    }
+    // Clamp every input so reversing at a limit takes effect immediately.
+    state.targetScale = pinchTargetScale(
+      state.targetScale,
+      1,
+      Math.exp(-delta * WHEEL_SCALE_PER_PIXEL),
+      state.baseline
+    )
+    finishAfterFrame = false
+    scheduleZoom()
+    clearWheelTimer()
+    wheelTimer = setTimeout(finishDesktopZoom, WHEEL_IDLE_MS)
+  }
+
+  const onGestureStart = (event: Event) => {
+    if (event.defaultPrevented || ownedIds.size) return
+    const { clientX: x, clientY: y, scale } = event as TrackpadGestureEvent
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    const mid = { x, y }
+    const wheel = zoom?.input.type === 'wheel' ? zoom.input.trackpadWheel : null
+    const input: ZoomInput = {
+      type: 'gesture',
+      startFactor: Number.isFinite(scale) && scale > 0 ? scale : 1
+    }
+    trackpadTail = null
+    if (
+      zoom?.input.type === 'wheel' &&
+      wheel &&
+      matchesTrackpadWheel(wheel, mid, performance.now())
+    ) {
+      // Safari's first wheel sample may precede gesturestart. Keep the
+      // original scale so the absolute GestureEvent scale replaces it.
+      const pdfViewer = viewer()
+      if (pdfViewer) zoom.anchor = resolveAnchor(pdfViewer, mid) ?? zoom.anchor
+      clearWheelTimer()
+      input.scaleBeforeTrackpadWheel = wheel.startScale
+      zoom.input = input
+      zoom.lastMid = mid
+      zoom.targetScale = wheel.startScale
+      finishAfterFrame = false
+      scheduleZoom()
+    } else {
+      if (zoom?.input.type === 'wheel' || finishAfterFrame) finishZoom(false)
+      if (zoom || !beginZoom(mid, input)) return
+    }
+    prevent(event)
+  }
+
+  const onGestureChange = (event: Event) => {
+    const state = zoom
+    if (state?.input.type !== 'gesture' || finishAfterFrame) return
+    prevent(event)
+    const { clientX: x, clientY: y, scale } = event as TrackpadGestureEvent
+    if (!Number.isFinite(scale) || scale <= 0) return
+    if (Number.isFinite(x) && Number.isFinite(y)) state.lastMid = { x, y }
+    state.targetScale = pinchTargetScale(
+      state.input.scaleBeforeTrackpadWheel ?? state.startScale,
+      state.input.startFactor,
+      scale,
+      state.baseline
+    )
+    scheduleZoom()
+  }
+
+  const onGestureEnd = (event: Event) => {
+    if (zoom?.input.type !== 'gesture' || finishAfterFrame) return
+    prevent(event)
+    // The first companion wheel can arrive after gestureend.
+    trackpadTail = { point: zoom.lastMid, at: performance.now() }
+    finishDesktopZoom()
+  }
+
   const insideContainer = (touch: Touch | undefined) =>
     !!touch && touch.target instanceof Node && container.contains(touch.target)
 
@@ -507,6 +692,17 @@ export function createPdfPinchZoom(
     }
   }
 
+  const beginTouchZoom = (event: TouchEvent, first: Touch, second: Touch) => {
+    if (
+      beginZoom(midpoint(toPoint(first), toPoint(second)), {
+        type: 'touch',
+        ids: [first.identifier, second.identifier],
+        startDistance: Math.max(1, distance(toPoint(first), toPoint(second)))
+      })
+    )
+      prevent(event)
+  }
+
   const onTouchStart = (event: TouchEvent) => {
     // A replaced page can take its terminal event off-DOM. Reconcile with
     // live contacts before adding the new ones, including recycled IDs.
@@ -517,18 +713,17 @@ export function createPdfPinchZoom(
     if (!ownedIds.size) consumed = false
     ownChangedTouches(event)
     const targets = containerTouches(event)
+    if (targets.length && zoom && zoom.input.type !== 'touch') finishZoom(true)
     if (consumed) {
       if (targets.length) prevent(event)
       return
     }
-    if (pinch) {
+    if (zoom) {
       if (targets.length >= 2) prevent(event)
       return
     }
     if (targets.length >= 2) {
-      const first = targets[0]!
-      const second = targets[1]!
-      if (beginPinch(first, second)) prevent(event)
+      beginTouchZoom(event, targets[0]!, targets[1]!)
       return
     }
     const touch = targets[0]
@@ -536,15 +731,21 @@ export function createPdfPinchZoom(
   }
 
   const onTouchMove = (event: TouchEvent) => {
-    if (pinch) {
+    const state = zoom
+    if (state?.input.type === 'touch') {
       const targets = containerTouches(event)
-      const first = touchById(targets, pinch.ids[0])
-      const second = touchById(targets, pinch.ids[1])
+      const first = touchById(targets, state.input.ids[0])
+      const second = touchById(targets, state.input.ids[1])
       if (!first || !second) return
       prevent(event)
-      pinch.lastMid = midpoint(toPoint(first), toPoint(second))
-      pinch.currentDistance = distance(toPoint(first), toPoint(second))
-      schedulePinch()
+      state.lastMid = midpoint(toPoint(first), toPoint(second))
+      state.targetScale = pinchTargetScale(
+        state.startScale,
+        state.input.startDistance,
+        distance(toPoint(first), toPoint(second)),
+        state.baseline
+      )
+      scheduleZoom()
       return
     }
     if (pan) {
@@ -565,12 +766,13 @@ export function createPdfPinchZoom(
 
   const onTouchEnd = (event: TouchEvent) => {
     releaseChangedTouches(event)
-    if (pinch) {
+    const input = zoom?.input
+    if (input?.type === 'touch') {
       const targets = containerTouches(event)
-      const first = touchById(targets, pinch.ids[0])
-      const second = touchById(targets, pinch.ids[1])
+      const first = touchById(targets, input.ids[0])
+      const second = touchById(targets, input.ids[1])
       if (first && second) return
-      finishPinch(false)
+      finishZoom(false)
       // 剩余触点被消费至全部抬起：不触发平移、点击或翻页。
       consumed = ownedIds.size > 0
       return
@@ -588,10 +790,9 @@ export function createPdfPinchZoom(
 
   const onTouchCancel = (event: TouchEvent) => {
     releaseChangedTouches(event)
-    cancelPinchFrame()
-    if (pinch) finishPinch(true)
+    if (zoom?.input.type === 'touch') finishZoom(true)
     else if (pan) cancelPan(true)
-    else settleOverscroll()
+    else if (!zoom) settleOverscroll()
     clickSuppressUntil = 0
     if (ownedIds.size === 0) consumed = false
   }
@@ -611,15 +812,24 @@ export function createPdfPinchZoom(
   container.addEventListener('touchmove', onTouchMove, { passive: false })
   container.addEventListener('touchend', onTouchEnd)
   container.addEventListener('touchcancel', onTouchCancel)
+  container.addEventListener('wheel', onWheel, { passive: false })
+  container.addEventListener('gesturestart', onGestureStart, { passive: false })
+  container.addEventListener('gesturechange', onGestureChange, {
+    passive: false
+  })
+  container.addEventListener('gestureend', onGestureEnd, { passive: false })
   container.addEventListener('click', onClickCapture, true)
+  doc.addEventListener('keydown', onControlKey, true)
+  doc.addEventListener('keyup', onControlKey, true)
+  doc.defaultView?.addEventListener('blur', onWindowBlur)
 
   return {
     isActive: () => active,
     syncTouchAction,
     cancel: () => {
-      cancelPinchFrame()
-      if (pinch) finishPinch(true)
+      if (zoom) finishZoom(true)
       else if (pan) cancelPan(true)
+      trackpadTail = null
       stopRebound()
       clearOverscroll()
       clickSuppressUntil = 0
@@ -627,8 +837,10 @@ export function createPdfPinchZoom(
     },
     reset: () => {
       // 文档/模式/栏切换：旧手势不再更新界面，显式恢复触摸策略。
-      cancelPinchFrame()
-      pinch = null
+      cancelZoomFrame()
+      clearWheelTimer()
+      trackpadTail = null
+      zoom = null
       pan = null
       consumed = ownedIds.size > 0
       clickSuppressUntil = 0
@@ -643,9 +855,17 @@ export function createPdfPinchZoom(
       container.removeEventListener('touchmove', onTouchMove)
       container.removeEventListener('touchend', onTouchEnd)
       container.removeEventListener('touchcancel', onTouchCancel)
+      container.removeEventListener('wheel', onWheel)
+      container.removeEventListener('gesturestart', onGestureStart)
+      container.removeEventListener('gesturechange', onGestureChange)
+      container.removeEventListener('gestureend', onGestureEnd)
       container.removeEventListener('click', onClickCapture, true)
+      doc.removeEventListener('keydown', onControlKey, true)
+      doc.removeEventListener('keyup', onControlKey, true)
+      doc.defaultView?.removeEventListener('blur', onWindowBlur)
       stopRebound()
-      cancelPinchFrame()
+      cancelZoomFrame()
+      clearWheelTimer()
       container.style.removeProperty('touch-action')
       content.style.removeProperty('transform')
     }

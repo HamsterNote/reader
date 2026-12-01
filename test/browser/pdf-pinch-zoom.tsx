@@ -190,6 +190,7 @@ function metrics(column = 0): Metrics {
 
 const sampleLog: { page: number; percentage: number }[] = []
 const echoLog: number[] = []
+let layoutProgressSaves = 0
 let paintingObjectCount = 0
 let renderGeneration = 0
 const counters = {
@@ -339,6 +340,11 @@ function Harness() {
             echoLog.push(next)
           }}
           onDataChange={(next) => {
+            if (
+              next.layoutReadingProgress &&
+              next.layoutReadingProgress !== data.layoutReadingProgress
+            )
+              layoutProgressSaves++
             setData(next)
           }}
           onCreateRect={() => {
@@ -404,6 +410,7 @@ declare global {
       clearSamples: () => void
       resetCounters: () => void
       samples: () => { page: number; percentage: number }[]
+      layoutProgressSaves: () => number
       counts: () => typeof counters
       setDoc: (doc: DocName) => void
       setScale: (scale: number | null, explicit?: boolean) => void
@@ -465,6 +472,7 @@ window.pdfPinchHarness = {
   clearSamples: () => control.clearSamples(),
   resetCounters: () => control.resetCounters(),
   samples: () => sampleLog.map((sample) => ({ ...sample })),
+  layoutProgressSaves: () => layoutProgressSaves,
   counts: () => ({ ...counters }),
   setDoc: (doc) => control.setDoc(doc),
   setScale: (value, explicit) => control.setScale(value, explicit),
