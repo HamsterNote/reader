@@ -123,6 +123,53 @@ describe('CommentSidebar', () => {
     expect(jump.mock.calls).toEqual([['range-a'], ['range-b']])
   })
 
+  it('preserves the latest host bindings when retrying a failed text edit', async () => {
+    const save = vi
+      .fn<ReaderCommentsChangeHandler>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined)
+    const props = {
+      id: 'comments',
+      target,
+      highlightText: highlights,
+      onChange: save,
+      onClose: vi.fn(),
+      onJump: vi.fn(),
+      restoreFocus: vi.fn()
+    }
+    const { rerender } = render(
+      <CommentSidebar {...props} comments={[initial]} />
+    )
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'edited text' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline')
+    expect(save.mock.calls[0]?.[0][0]?.highlightIds).toEqual([
+      'range-a',
+      'range-b'
+    ])
+
+    const synced = { ...initial, highlightIds: ['range-b'], author: 'Host' }
+    rerender(<CommentSidebar {...props} comments={[synced]} />)
+    expect(screen.getByRole('textbox')).toHaveValue('edited text')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenLastCalledWith(
+      [{ ...synced, content: 'edited text', updatedAt: expect.any(Number) }],
+      {
+        source: 'update',
+        commentId: synced.id,
+        parentId: synced.parentId,
+        highlightIds: synced.highlightIds
+      }
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    )
+  })
+
   it('keeps a failed reply draft, then saves, edits, and deletes the subtree', async () => {
     const save = vi
       .fn<ReaderCommentsChangeHandler>()

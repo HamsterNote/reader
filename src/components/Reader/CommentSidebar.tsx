@@ -165,25 +165,28 @@ export function CommentSidebar({
     const parent =
       editor && comments.find((comment) => comment.id === editor.comment.id)
     if (editor && !parent) return
-    const highlightIds =
-      submittedHighlightIds.current ??
-      parent?.highlightIds ??
-      (draftHighlightId ? [draftHighlightId] : [])
     const updating = editor?.mode === 'update' && parent
     const comment = updating
-      ? { ...parent, content, highlightIds, updatedAt: Date.now() }
-      : createReaderComment({ content, highlightIds, parentId: parent?.id })
+      ? { ...parent, content, updatedAt: Date.now() }
+      : createReaderComment({
+          content,
+          highlightIds:
+            submittedHighlightIds.current ??
+            parent?.highlightIds ??
+            (draftHighlightId ? [draftHighlightId] : []),
+          parentId: parent?.id
+        })
     const next = updating
       ? comments.map((item) => (item.id === comment.id ? comment : item))
       : [...comments, comment]
-    submittedHighlightIds.current = highlightIds
+    submittedHighlightIds.current = comment.highlightIds
     void change(
       next,
       {
         source: editor?.mode ?? 'add',
         commentId: comment.id,
         parentId: comment.parentId,
-        highlightIds
+        highlightIds: comment.highlightIds
       },
       clearEditor
     )
