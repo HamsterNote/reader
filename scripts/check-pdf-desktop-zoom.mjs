@@ -217,6 +217,42 @@ try {
 
   {
     const before = await start()
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    await dispatch(before.anchor, [{ deltaY: -300, ctrlKey: true }])
+    await page.clock.runFor(32)
+    await dispatch(before.anchor, [{ deltaY: 300, ctrlKey: true }])
+    await page.clock.runFor(32)
+    const atBaseline = await metrics()
+    near(atBaseline.scale, before.scale, 0.001, 'returned to 1x')
+
+    await page.mouse.move(before.anchor.x, before.anchor.y)
+    await page.mouse.wheel(0, 120)
+    await page.clock.runFor(32)
+    await page.waitForTimeout(80)
+    const scrolled = await metrics()
+    near(
+      scrolled.scrollTop - atBaseline.scrollTop,
+      120,
+      2,
+      'native scroll after 1x'
+    )
+    await page.clock.runFor(200)
+    const afterIdle = await metrics()
+    near(
+      afterIdle.scrollTop,
+      scrolled.scrollTop,
+      1,
+      'scroll survives zoom timeout'
+    )
+    await page.clock.resume()
+    report.wheelAfterBaseline = {
+      scrollDelta: scrolled.scrollTop - atBaseline.scrollTop,
+      retainedAfterIdle: afterIdle.scrollTop - atBaseline.scrollTop
+    }
+  }
+
+  {
+    const before = await start()
     const now = await page.evaluate(() => Date.now())
     await page.clock.pauseAt(now + 100)
     const startEvents = await dispatch(before.anchor, [
@@ -276,6 +312,110 @@ try {
     )
     await page.clock.resume()
     report.gesture = { anchorPx, stableReports: await stable(), scale: 1.8 }
+  }
+
+  {
+    const before = await start()
+    const point = before.anchor
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    await dispatch(point, [{ deltaY: -100, metaKey: true }])
+    await page.clock.runFor(32)
+    const afterCmd = await metrics()
+    near(
+      afterCmd.scale / before.scale,
+      Math.exp(0.2),
+      0.01,
+      'independent Cmd wheel'
+    )
+    await dispatch(point, [
+      { type: 'gesturestart', scale: 1 },
+      { type: 'gesturechange', scale: 1.5 },
+      { deltaY: -100, ctrlKey: true },
+      { type: 'gestureend', scale: 1.5 }
+    ])
+    await page.clock.runFor(32)
+    const afterGesture = await metrics()
+    near(
+      afterGesture.scale / afterCmd.scale,
+      1.5,
+      0.01,
+      'gesture keeps the preceding Cmd zoom'
+    )
+
+    // Keep the Ctrl+wheel coordinates, direction and timing identical to a
+    // companion sample. The physical key state identifies this separate input.
+    await page.keyboard.down('Control')
+    try {
+      const { prevented } = await dispatch(point, [
+        { deltaY: -100, ctrlKey: true }
+      ])
+      assert.deepEqual(prevented, [true])
+    } finally {
+      await page.keyboard.up('Control')
+    }
+    await page.clock.runFor(32)
+    const afterCtrl = await metrics()
+    near(
+      afterCtrl.scale / afterGesture.scale,
+      Math.exp(0.2),
+      0.01,
+      'independent Ctrl wheel after pinch'
+    )
+    await page.clock.resume()
+    report.independentDesktopZoom = {
+      cmdScale: afterCmd.scale / before.scale,
+      gestureScale: afterGesture.scale / before.scale,
+      ctrlScale: afterCtrl.scale / before.scale
+    }
+  }
+
+  {
+    const before = await start()
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    await dispatch(before.anchor, [{ deltaY: -1500, ctrlKey: true }])
+    await page.clock.runFor(250)
+    const edge = await page.locator(containerSelector).evaluate((scroller) => {
+      scroller.scrollTop = scroller.scrollHeight
+      const bounds = scroller.getBoundingClientRect()
+      return { x: bounds.left + bounds.width / 2, y: bounds.top + 36 }
+    })
+    await page.clock.runFor(120)
+    const atEdge = await metrics()
+    near(atEdge.scale / before.scale, 3, 0.01, 'wheel starts at 3x')
+    await dispatch(edge, [{ deltaY: 220, ctrlKey: true }])
+    await page.clock.runFor(32)
+    const damped = await metrics()
+    near(
+      damped.scrollTop,
+      damped.scrollHeight - damped.clientHeight,
+      1,
+      'wheel clamps at bottom edge'
+    )
+    const translateY = () =>
+      page
+        .locator('.pdfViewer')
+        .evaluate(
+          (content) => new DOMMatrix(getComputedStyle(content).transform).m42
+        )
+    const peak = await translateY()
+    near(peak, -48, 0.1, 'wheel damped offset limit')
+    await page.clock.runFor(200)
+    const rebounding = await translateY()
+    assert(
+      rebounding > peak && rebounding < 0,
+      'wheel rebounds after inactivity'
+    )
+    await page.clock.runFor(250)
+    const settled = await metrics()
+    assert.equal(settled.transform, '', 'wheel rebound clears the transform')
+    near(
+      settled.scrollTop,
+      settled.scrollHeight - settled.clientHeight,
+      1,
+      'rebound keeps the legal boundary'
+    )
+    await page.clock.resume()
+    report.wheelRebound = { peak, rebounding, settled: await translateY() }
   }
 
   {

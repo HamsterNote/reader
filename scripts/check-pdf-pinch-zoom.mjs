@@ -1275,6 +1275,11 @@ try {
         window.pdfPinchHarness.metrics().pages.length === 1,
       compactGen
     )
+    await page
+      .locator('.pdfViewer .page .textLayer span', {
+        hasText: 'COMPACT ANCHOR'
+      })
+      .waitFor()
     await frame()
     const start = await metrics()
     const marker = await page.evaluate(() => {
