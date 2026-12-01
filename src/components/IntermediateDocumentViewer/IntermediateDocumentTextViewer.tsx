@@ -1060,6 +1060,7 @@ export type IntermediateDocumentTextViewerProps = {
   darkMode?: boolean
   /** 每个文本高亮对应的评论数量。 */
   commentCountByRangeId?: Readonly<Record<string, number>>
+  onOpenHighlightComments?: (id: string) => void
   /** container 顶部文字对应的精确书签。 */
   bookmarks?: readonly ReaderBookmark[]
   /** 添加或删除指定文字锚点书签。 */
@@ -1275,6 +1276,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     onPageBrowserClose,
     themeColor,
     commentCountByRangeId,
+    onOpenHighlightComments,
     bookmarks,
     onToggleBookmark,
     bookmarkedPageNumbers,
@@ -4002,6 +4004,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
           onNavigateToRange={scrollToRange}
           onDeleteRange={onRemoveRange}
           commentCountByRangeId={commentCountByRangeId}
+          onOpenHighlightComments={onOpenHighlightComments}
           onDeleteRect={onRemoveRect}
           showPagesTab={false}
           bookmarks={bookmarks}

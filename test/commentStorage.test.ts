@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  HAMSTER_DEMO_COMMENT_STORAGE_VERSION,
+  READER_COMMENT_STORAGE_VERSION,
+  createReaderCommentStorage,
   parseComments,
   removeHighlightFromComments,
   serializeComments
@@ -17,17 +18,18 @@ const baseComment: ReaderComment = {
 }
 
 describe('demo comment storage', () => {
-  it('round-trips v2 comment storage when comments are serialized', () => {
+  it('round-trips v3 HNN comment envelopes', () => {
     // Given: 新版扁平评论数组包含根评论与回复。
     const comments: readonly ReaderComment[] = [
       baseComment,
       {
         id: 'reply-1',
         highlightIds: ['range-1'],
-        content: 'reply comment',
+        content: 'reply comment\n\n<plain text>\n',
         createdAt: 1100,
         updatedAt: 1200,
-        parentId: 'comment-1'
+        parentId: 'comment-1',
+        author: 'Reader'
       }
     ]
 
@@ -35,12 +37,45 @@ describe('demo comment storage', () => {
     const raw = serializeComments(comments)
     const stored = JSON.parse(raw)
 
-    // Then: localStorage 外壳使用 v2，评论内容无损恢复。
-    expect(stored).toEqual({
-      version: HAMSTER_DEMO_COMMENT_STORAGE_VERSION,
-      comments
-    })
+    expect(stored.version).toBe(READER_COMMENT_STORAGE_VERSION)
+    for (const envelope of stored.comments) {
+      expect(envelope).toMatchObject({
+        id: expect.any(String),
+        name: expect.any(String),
+        thumbnail: '',
+        metadata: { title: '', summary: '' },
+        notes: {
+          schemaVersion: 1,
+          data: { type: 'doc', content: expect.any(Array) }
+        },
+        comment: { highlightIds: ['range-1'] }
+      })
+      expect(envelope).not.toHaveProperty('content')
+    }
     expect(parseComments(raw)).toEqual(comments)
+  })
+
+  it('loads v2 and writes it back in the current format', () => {
+    const old = JSON.stringify({ version: 2, comments: [baseComment] })
+    expect(parseComments(old)).toEqual([baseComment])
+    expect(JSON.parse(serializeComments(parseComments(old))).version).toBe(3)
+  })
+
+  it('propagates write errors and accepts a later save', async () => {
+    let raw: string | null = null
+    let writable = false
+    const store = createReaderCommentStorage({
+      read: async () => raw,
+      write: async (value) => {
+        if (!writable) throw new Error('offline')
+        raw = value
+      }
+    })
+    await expect(store.save([baseComment])).rejects.toThrow('offline')
+    expect(await store.load()).toEqual([])
+    writable = true
+    await store.save([baseComment])
+    expect(await store.load()).toEqual([baseComment])
   })
 
   it('migrates legacy highlight comment arrays into flat ReaderComment records', () => {
@@ -97,6 +132,14 @@ describe('demo comment storage', () => {
     ['empty raw', ''],
     ['bare array', JSON.stringify([])],
     [
+      'malformed HNN',
+      JSON.stringify({ version: 3, comments: [{ notes: null }] })
+    ],
+    [
+      'unsupported version',
+      JSON.stringify({ version: 4, comments: 'invalid' })
+    ],
+    [
       'v2 comments is not an array',
       JSON.stringify({ version: 2, comments: {} })
     ],
@@ -110,7 +153,7 @@ describe('demo comment storage', () => {
   it('rejects v2 storage containing duplicate comment IDs', () => {
     // Given: persisted v2 data contains two structurally valid records with one ID.
     const raw = JSON.stringify({
-      version: HAMSTER_DEMO_COMMENT_STORAGE_VERSION,
+      version: 2,
       comments: [
         baseComment,
         {

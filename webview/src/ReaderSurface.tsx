@@ -7,7 +7,7 @@ import type { ReaderFontScale } from '../../src/types/fontScale'
 import type { ReaderSnapshot } from '../../src/host/readerSnapshot'
 import { serializeReaderSnapshot } from '../../src/host/readerSnapshot'
 import { removeHighlightFromComments } from '../../src/storage/commentStorage'
-import { CommentPanel } from '../../demo/CommentPanel'
+import { CommentPanel } from './LegacyCommentPanel'
 
 export function ReaderSurface({
   source,

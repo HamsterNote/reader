@@ -730,6 +730,7 @@ export type IntermediateDocumentViewerProps = {
   themeColor?: string
   /** 每个 rangeId 对应的评论数量，传入 page-browser 高亮列表展示评论计数徽章。 */
   commentCountByRangeId?: Readonly<Record<string, number>>
+  onOpenHighlightComments?: (id: string) => void
   /** 每个 rectId 对应的评论数量，传入 page-browser 高亮列表展示评论计数徽章。 */
   commentCountByRectId?: Readonly<Record<string, number>>
   /** 受控评论数据；Reader 不内部修改，由 onCommentsChange 通知宿主更新。 */
@@ -1745,6 +1746,7 @@ type ViewerContentProps = PageResources & {
   themeColor?: string
   visiblePageNumbers: ReadonlySet<number>
   commentCountByRangeId?: Readonly<Record<string, number>>
+  onOpenHighlightComments?: (id: string) => void
   commentCountByRectId?: Readonly<Record<string, number>>
   bookmarks?: readonly ReaderBookmark[]
   currentBookmark?: ReaderBookmark
@@ -3463,6 +3465,7 @@ function ViewerContent({
   themeColor,
   visiblePageNumbers,
   commentCountByRangeId,
+  onOpenHighlightComments,
   commentCountByRectId,
   bookmarks,
   currentBookmark,
@@ -4330,6 +4333,7 @@ function ViewerContent({
             onNavigateToRange={onScrollToRange}
             onDeleteRange={onRemoveRange}
             commentCountByRangeId={commentCountByRangeId}
+            onOpenHighlightComments={onOpenHighlightComments}
             rects={rects}
             selectedRectId={selectedRectId}
             onSelectRect={onSelectRect}
@@ -4517,6 +4521,7 @@ export function IntermediateDocumentViewer({
   onPageBrowserClose,
   themeColor,
   commentCountByRangeId,
+  onOpenHighlightComments,
   commentCountByRectId,
   comments,
   bookmarks,
@@ -8574,6 +8579,7 @@ export function IntermediateDocumentViewer({
       themeColor={themeColor}
       visiblePageNumbers={visiblePages}
       commentCountByRangeId={effectiveCommentCountByRangeId}
+      onOpenHighlightComments={onOpenHighlightComments}
       commentCountByRectId={commentCountByRectId}
       bookmarks={bookmarks}
       currentBookmark={currentBookmark}

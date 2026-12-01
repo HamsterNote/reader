@@ -45,6 +45,7 @@ import {
   useImperativeHandle,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState
@@ -52,10 +53,17 @@ import {
 
 import type {
   ReaderComment,
-  ReaderCommentChangeDetail
+  ReaderCommentsChangeHandler
 } from '../types/comments'
+import { getCommentCountByHighlightId } from '../comments'
+import {
+  CommentSidebar,
+  type CommentSidebarTarget
+} from './Reader/CommentSidebar'
+
 import type { ReaderFontScale } from '../types/fontScale'
 import type { ReaderEngineSource } from '../types/engineSource'
+const EMPTY_READER_COMMENTS: readonly ReaderComment[] = []
 const EngineDocumentViewer = lazy(() =>
   import('./EngineDocumentViewer').then((module) => ({
     default: module.EngineDocumentViewer
@@ -389,10 +397,9 @@ export type ReaderProps = ToolbarFileNavigationProps & {
   /** 受控评论数据；Reader 不内部修改，由 onCommentsChange 通知宿主更新。 */
   comments?: readonly ReaderComment[]
   /** 评论数据变更回调（库本身不修改评论；为宿主层预留的统一变更通道）。 */
-  onCommentsChange?: (
-    nextComments: readonly ReaderComment[],
-    detail: ReaderCommentChangeDetail
-  ) => void
+  onCommentsChange?: ReaderCommentsChangeHandler
+  /** Optional host error displayed in the comment sidebar, such as a failed load. */
+  commentsError?: string
   /** 由宿主控制的精确文字书签。 */
   bookmarks?: readonly ReaderBookmark[]
   /** 添加或删除指定文字锚点书签。 */
@@ -966,6 +973,7 @@ export function Reader({
   commentCountByRectId,
   comments,
   onCommentsChange,
+  commentsError,
   bookmarks,
   onToggleBookmark,
   bookmarkedPageNumbers,
@@ -1431,6 +1439,13 @@ export function Reader({
     )
   })
   const occupied = readerToolbarSpace(layout, bottomBarInset, tapZonesEnabled)
+  const overlayBottomToolbar =
+    bottomBar === undefined && tapZonesEnabled && layout?.edge !== 'top'
+      ? 64 + (layout?.insets.bottom ?? 0)
+      : 0
+  const commentBottomInset = chromeVisible
+    ? Math.max(occupied.bottom, overlayBottomToolbar)
+    : 0
   const resolvedVerticalMargins = resolveVerticalMargins(
     resolveReaderTopMargin(tapZonesEnabled, layout, containMarginTop),
     containMarginBottom,
@@ -1493,6 +1508,79 @@ export function Reader({
     typeof selectionRef === 'function'
       ? handleSelectionRef
       : (selectionRef ?? defaultSelectionRef)
+
+  const commentSidebarId = useId()
+  const commentTrigger = useRef<HTMLButtonElement>(null)
+  const commentOrigin = useRef<HTMLElement | null>(null)
+  const [commentTarget, setCommentTarget] =
+    useState<CommentSidebarTarget | null>(null)
+  const draftingComment = useRef(false)
+  const hasCommentSidebar =
+    Boolean(onCommentsChange) || (comments !== undefined && !onCommentHighlight)
+  const rangeCommentCounts = useMemo(
+    () =>
+      commentCountByRangeId ??
+      (comments ? getCommentCountByHighlightId(comments) : undefined),
+    [commentCountByRangeId, comments]
+  )
+  const commentHighlightText = useMemo(
+    () =>
+      new Map(
+        (resolvedRanges ?? historyDefaultRanges ?? []).map((range) => [
+          range.id,
+          range.text
+        ])
+      ),
+    [resolvedRanges, historyDefaultRanges]
+  )
+  const closeComments = useCallback(() => setCommentTarget(null), [])
+  useLayoutEffect(closeComments, [
+    closeComments,
+    currentFileKey,
+    document,
+    engineSource
+  ])
+
+  const openComments = useCallback((target: CommentSidebarTarget) => {
+    const active = readerRootRef.current?.ownerDocument.activeElement
+    if (
+      active instanceof HTMLElement &&
+      !active.closest('.hamster-reader__comment-sidebar')
+    )
+      commentOrigin.current = readerRootRef.current?.contains(active)
+        ? active
+        : null
+    setCommentTarget(target)
+  }, [])
+  const restoreCommentFocus = useCallback(() => {
+    const origin = commentOrigin.current
+    commentOrigin.current = null
+    if (origin?.isConnected && !origin.closest('[inert]'))
+      origin.focus({ preventScroll: true })
+    else commentTrigger.current?.focus({ preventScroll: true })
+  }, [])
+  const openHighlightThread = useCallback(
+    (id: string) => {
+      openComments({ highlightId: id, focus: 'thread' })
+    },
+    [openComments]
+  )
+  const handleCommentSelection = useCallback(() => {
+    draftingComment.current = true
+    try {
+      popoverSelectionRef.current?.highlight()
+    } finally {
+      draftingComment.current = false
+    }
+  }, [popoverSelectionRef])
+  const handleHighlight = useCallback(
+    (range: ReaderSelectionRange) => {
+      onHighlight?.(range)
+      if (draftingComment.current)
+        openComments({ highlightId: range.id, focus: 'composer' })
+    },
+    [onHighlight, openComments]
+  )
 
   const handoffPagePosition = useCallback(
     (
@@ -2362,12 +2450,23 @@ export function Reader({
   const handleDefaultCommentHighlight = useCallback(
     async (range: ReaderSelectionRange) => {
       const result = await onCommentHighlight?.(range)
+      if (hasCommentSidebar) {
+        popoverSelectionRef.current?.clear()
+        openComments({ highlightId: (result ?? range).id, focus: 'composer' })
+      }
       if (selectedRangeId === range.id) {
         onSelectRange?.(null)
       }
       return result ?? range
     },
-    [onCommentHighlight, selectedRangeId, onSelectRange]
+    [
+      onCommentHighlight,
+      hasCommentSidebar,
+      openComments,
+      popoverSelectionRef,
+      selectedRangeId,
+      onSelectRange
+    ]
   )
 
   const handleDefaultCommentRect = useCallback(
@@ -2398,6 +2497,10 @@ export function Reader({
       ranges={resolvedRanges}
       onUpdateRange={handleUpdateRange}
       onRemoveRange={onRemoveRange}
+      onCommentSelection={whenEnabled(
+        Boolean(onCommentsChange),
+        handleCommentSelection
+      )}
     />
   )
   const defaultHighlightPopoverNode =
@@ -2413,7 +2516,7 @@ export function Reader({
         onUpdateRange={handleUpdateRange}
         onRemoveRange={onRemoveRange}
         onCommentHighlight={whenEnabled(
-          onCommentHighlight !== undefined,
+          onCommentHighlight !== undefined || hasCommentSidebar,
           handleDefaultCommentHighlight
         )}
       />
@@ -2447,7 +2550,11 @@ export function Reader({
             showPageBrowser={pageBrowserOpen}
             onPageBrowserClose={() => changePageBrowser(false)}
             themeColor={themeColor}
-            commentCountByRangeId={commentCountByRangeId}
+            commentCountByRangeId={rangeCommentCounts}
+            onOpenHighlightComments={whenEnabled(
+              hasCommentSidebar,
+              openHighlightThread
+            )}
             bookmarks={whenEnabled(usesPreciseBookmarks, resolvedBookmarks)}
             onToggleBookmark={whenEnabled(
               usesPreciseBookmarks && canTogglePreciseBookmarks,
@@ -2478,7 +2585,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onHighlight}
+            onHighlight={onCommentsChange ? handleHighlight : onHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
@@ -2522,9 +2629,14 @@ export function Reader({
             engineDarkMode={darkMode}
             enginePopoverContext={{
               onHighlightColorChange: handleHighlightColorChange,
-              onCommentHighlight: onCommentHighlight
-                ? handleDefaultCommentHighlight
-                : undefined
+              onCommentSelection: whenEnabled(
+                Boolean(onCommentsChange),
+                handleCommentSelection
+              ),
+              onCommentHighlight:
+                onCommentHighlight || hasCommentSidebar
+                  ? handleDefaultCommentHighlight
+                  : undefined
             }}
             textReadingProgress={resolvedTextReadingProgress}
             onTextReadingProgressChange={handleTextReadingProgressChange}
@@ -2598,7 +2710,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onHighlight}
+            onHighlight={onCommentsChange ? handleHighlight : onHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
@@ -2661,7 +2773,11 @@ export function Reader({
             showPageBrowser={pageBrowserOpen}
             onPageBrowserClose={() => changePageBrowser(false)}
             themeColor={themeColor}
-            commentCountByRangeId={commentCountByRangeId}
+            commentCountByRangeId={rangeCommentCounts}
+            onOpenHighlightComments={whenEnabled(
+              hasCommentSidebar,
+              openHighlightThread
+            )}
             commentCountByRectId={commentCountByRectId}
             comments={comments}
             onCommentsChange={onCommentsChange}
@@ -2697,7 +2813,9 @@ export function Reader({
               {
                 ...readerThemeStyle,
                 ...toolbarLayoutStyle(layout),
-                '--reader-overlay-header': `${overlayHeaderInset ?? 0}px`
+                '--reader-overlay-header': `${overlayHeaderInset ?? 0}px`,
+                '--reader-comment-panel-top': `${Math.max(overlayHeaderInset ?? 0, occupied.top)}px`,
+                '--reader-comment-panel-bottom': `${commentBottomInset}px`
               } as CSSProperties
             }
             aria-busy={resolvedLoadingProgress ? true : undefined}
@@ -2781,6 +2899,35 @@ export function Reader({
                   data-testid='reader-content'
                 >
                   {renderDocumentContent()}
+                  {hasCommentSidebar && hasDocumentPages && (
+                    <>
+                      <button
+                        ref={commentTrigger}
+                        type='button'
+                        className='hamster-reader__comment-toggle'
+                        aria-label='打开评论'
+                        aria-expanded={commentTarget !== null}
+                        aria-controls={commentSidebarId}
+                        hidden={commentTarget !== null}
+                        onClick={() => openComments({ focus: 'close' })}
+                      >
+                        <Icon name='comment' />
+                      </button>
+                      <CommentSidebar
+                        id={commentSidebarId}
+                        target={commentTarget}
+                        comments={comments ?? EMPTY_READER_COMMENTS}
+                        highlightText={commentHighlightText}
+                        loadError={commentsError}
+                        onChange={onCommentsChange}
+                        onClose={closeComments}
+                        onJump={(id) =>
+                          popoverSelectionRef.current?.scrollToRange(id)
+                        }
+                        restoreFocus={restoreCommentFocus}
+                      />
+                    </>
+                  )}
                 </div>
               )}
 

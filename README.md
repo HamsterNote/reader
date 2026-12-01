@@ -108,7 +108,7 @@ The following optional props control the lazy loading queue:
 | `initialLoadedPages`   | `number` | `1`     | Number of pages to load immediately on mount (before visibility-based queue kicks in).                                                                                       |
 | `pageLoadConcurrency`  | `number` | `3`     | Maximum number of pages loaded concurrently.                                                                                                                                 |
 | `pageLoadEnterDelayMs` | `number` | `500`   | A non-initial page must remain continuously visible for this duration (ms) before its content load is enqueued. Prevents fast-scroll from triggering loads.                  |
-| `pagePreloadRadius`    | `number` | `3`     | Number of adjacent pages to preload on each side of every visible page. The window is clipped safely at the beginning and end of the document.                            |
+| `pagePreloadRadius`    | `number` | `3`     | Number of adjacent pages to preload on each side of every visible page. The window is clipped safely at the beginning and end of the document.                               |
 | `pageUnloadDelayMs`    | `number` | `5000`  | After a loaded page leaves the visible window, wait this duration (ms) before unloading its content back to an empty shell. Re-entering before the delay cancels the unload. |
 
 #### Render Timing
@@ -193,7 +193,7 @@ OCR results can be controlled by the host to avoid repeated recognition (for exa
 | Prop               | Type                                                                     | Description                                                                                                                                                                                                                                           |
 | ------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `extraOCR`         | `(imageBase64: string) => IntermediatePage \| Promise<IntermediatePage>` | Optional external OCR provider. It receives the original-size page image and replaces the built-in image parser for recognition. Defaults to `undefined`.                                                                                             |
-| `onOcrChange`      | `(enabled: boolean) => void`                                              | Fired when the default toolbar OCR toggle changes. When `ocr` is controlled, update the host value from this callback.                                                                                                                                |
+| `onOcrChange`      | `(enabled: boolean) => void`                                             | Fired when the default toolbar OCR toggle changes. When `ocr` is controlled, update the host value from this callback.                                                                                                                                |
 | `ocrTexts`         | `Readonly<Record<number, readonly IntermediateText[]>>`                  | Controlled OCR text per page (1-based). Pages with data are rendered directly and never re-recognized; in manual mode only pages listed in `ocr.pages` are displayed.                                                                                 |
 | `onOcrTextsChange` | `(pageNumber: number, texts: IntermediateText[]) => void`                | Fired when a page finishes OCR. Persist the result and pass it back via `ocrTexts`.                                                                                                                                                                   |
 | `onOcrError`       | `(error: unknown, detail: { pageNumber: number }) => void`               | Fired when a page's OCR fails. A failed page is not retried until it is closed and reopened.                                                                                                                                                          |
@@ -337,32 +337,32 @@ export function App() {
 
 ### Props
 
-| Prop                     | Type                                                                        | Description                                                                                                                                                                                                |
-| ------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ranges`                 | `ReaderSelectionRange[]`                                                    | Controlled highlight ranges in the linked shape. Reader does not mutate this array.                                                                                                                        |
-| `defaultRanges`          | `ReaderSelectionRange[]`                                                    | Initial ranges for uncontrolled mode (when `ranges` is omitted).                                                                                                                                           |
-| `selectedRangeId`        | `string \| null`                                                            | Controlled currently-selected range ID.                                                                                                                                                                    |
-| `defaultSelectedRangeId` | `string \| null`                                                            | Initial selected range ID for uncontrolled mode.                                                                                                                                                           |
-| `onSelect`               | `(range: ReaderSelectionRange) => void`                                     | Fired when the user finishes a new selection. In uncontrolled mode, Reader appends the range internally before calling this.                                                                               |
-| `onSelectRange`          | `(id: string \| null) => void`                                              | Fired when the user clicks an existing highlight.                                                                                                                                                          |
-| `onUpdateRange`          | `(range: ReaderSelectionRange) => void`                                     | Fired when the user drags a selected highlight range handle. In uncontrolled mode, Reader replaces the matching range internally before calling this; controlled callers must update their `ranges` array. |
-| `onHighlight`            | `(range: ReaderSelectionRange) => void`                                     | Fired when a range is highlighted via the ref API or via Reader's internal auto-highlight (when `autoHighlight` is enabled).                                                                               |
-| `onDragHighlight`        | `(highlight: ReaderSelectionRange) => void`                                 | Fired once when primary-button mouse movement over an existing highlight exceeds 4px, or when a stationary primary touch is held for 500ms. The callback receives the original public range object.        |
-| `onSelectionStart`       | `(mousePos: ReaderMousePosition, selection: Selection) => void`             | Fired when a selection gesture begins.                                                                                                                                                                     |
-| `onSelectionEnd`         | `(mousePos: ReaderMousePosition, selection: Selection) => void`             | Fired when a selection gesture ends (mouseup-based; touch selection may not trigger this).                                                                                                                 |
-| `autoHighlight`          | `boolean`                                                                   | When true, completing a text selection automatically creates a highlight. Reader fires `onHighlight` but does not append to ranges array. Defaults to `false`.                                             |
-| `highlightColor`         | `string`                                                                    | Default CSS color for highlight overlays. A range-specific `markerStyle.backgroundColor` takes precedence.                                                                                                 |
-| `selectionColor`         | `string`                                                                    | Active selection color for non-PDF formats; PDF previews use the toolbar highlight color.                                                                                                                                                     |
+| Prop                     | Type                                                                        | Description                                                                                                                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ranges`                 | `ReaderSelectionRange[]`                                                    | Controlled highlight ranges in the linked shape. Reader does not mutate this array.                                                                                                                           |
+| `defaultRanges`          | `ReaderSelectionRange[]`                                                    | Initial ranges for uncontrolled mode (when `ranges` is omitted).                                                                                                                                              |
+| `selectedRangeId`        | `string \| null`                                                            | Controlled currently-selected range ID.                                                                                                                                                                       |
+| `defaultSelectedRangeId` | `string \| null`                                                            | Initial selected range ID for uncontrolled mode.                                                                                                                                                              |
+| `onSelect`               | `(range: ReaderSelectionRange) => void`                                     | Fired when the user finishes a new selection. In uncontrolled mode, Reader appends the range internally before calling this.                                                                                  |
+| `onSelectRange`          | `(id: string \| null) => void`                                              | Fired when the user clicks an existing highlight.                                                                                                                                                             |
+| `onUpdateRange`          | `(range: ReaderSelectionRange) => void`                                     | Fired when the user drags a selected highlight range handle. In uncontrolled mode, Reader replaces the matching range internally before calling this; controlled callers must update their `ranges` array.    |
+| `onHighlight`            | `(range: ReaderSelectionRange) => void`                                     | Fired when a range is highlighted via the ref API or via Reader's internal auto-highlight (when `autoHighlight` is enabled).                                                                                  |
+| `onDragHighlight`        | `(highlight: ReaderSelectionRange) => void`                                 | Fired once when primary-button mouse movement over an existing highlight exceeds 4px, or when a stationary primary touch is held for 500ms. The callback receives the original public range object.           |
+| `onSelectionStart`       | `(mousePos: ReaderMousePosition, selection: Selection) => void`             | Fired when a selection gesture begins.                                                                                                                                                                        |
+| `onSelectionEnd`         | `(mousePos: ReaderMousePosition, selection: Selection) => void`             | Fired when a selection gesture ends (mouseup-based; touch selection may not trigger this).                                                                                                                    |
+| `autoHighlight`          | `boolean`                                                                   | When true, completing a text selection automatically creates a highlight. Reader fires `onHighlight` but does not append to ranges array. Defaults to `false`.                                                |
+| `highlightColor`         | `string`                                                                    | Default CSS color for highlight overlays. A range-specific `markerStyle.backgroundColor` takes precedence.                                                                                                    |
+| `selectionColor`         | `string`                                                                    | Active selection color for non-PDF formats; PDF previews use the toolbar highlight color.                                                                                                                     |
 | `showSelectionMagnifier` | `boolean`                                                                   | Enables endpoint magnifiers. PDF Layout, EPUB and PDF Text share a touch-only text lens; defaults to `true`.                                                                                                  |
-| `selectionPopover`       | `React.ReactNode`                                                           | Custom popover content shown during active selection (before it becomes a highlight).                                                                                                                      |
-| `highlightPopover`       | `React.ReactNode \| ((highlight: ReaderSelectionRange) => React.ReactNode)` | Custom popover content shown when an existing highlight is clicked. The renderer receives the original range object, so range-specific color and metadata can be displayed.                                |
-| `onCommentHighlight`     | `(highlight: ReaderSelectionRange) => Promise<ReaderSelectionRange>`        | Adds a comment button to the existing-highlight popover. The callback receives the original range reference. Resolve with that same range when the host comment UI closes; Reader then closes the popover. |
-| `selectionRef`           | `React.Ref<ReaderSelectionRef>`                                             | Reader-owned command ref, distinct from the upstream Selection component ref. Exposes `highlight()`, `clear()`, and additive `scrollToRange(id)` for jumping to an existing range.                         |
-| `overlayRectType`        | `ReaderSelectionOverlayRectType`                                            | Controls whether selection overlay rectangles are stored/rendered as pixel (`'px'`) or percentage (`'percent'`) coordinates relative to the selection container. Defaults to `'percent'`.                  |
-| `containMarginX`         | `number`                                                                    | Horizontal whitespace around the Layout virtual paper or Text scroll viewport.                                                                                                                            |
-| `containMarginTop`       | `number`                                                                    | Independent top whitespace in screen pixels. It also positions the reading-progress rail.                                                                                                                 |
-| `containMarginBottom`    | `number`                                                                    | Independent bottom whitespace in screen pixels. It also positions the reading-progress rail.                                                                                                              |
-| `containMarginY`         | `number`                                                                    | Deprecated symmetric vertical whitespace fallback. It is ignored when either independent vertical margin is supplied.                                                                                      |
+| `selectionPopover`       | `React.ReactNode`                                                           | Custom popover content shown during active selection (before it becomes a highlight).                                                                                                                         |
+| `highlightPopover`       | `React.ReactNode \| ((highlight: ReaderSelectionRange) => React.ReactNode)` | Custom popover content shown when an existing highlight is clicked. The renderer receives the original range object, so range-specific color and metadata can be displayed.                                   |
+| `onCommentHighlight`     | `(highlight: ReaderSelectionRange) => Promise<ReaderSelectionRange>`        | Adds a comment button to the existing-highlight popover. The callback receives the original range reference. Resolve with that same range when the host comment UI closes; Reader then closes the popover.    |
+| `selectionRef`           | `React.Ref<ReaderSelectionRef>`                                             | Reader-owned command ref, distinct from the upstream Selection component ref. Exposes `highlight()`, `clear()`, and additive `scrollToRange(id)` for jumping to an existing range.                            |
+| `overlayRectType`        | `ReaderSelectionOverlayRectType`                                            | Controls whether selection overlay rectangles are stored/rendered as pixel (`'px'`) or percentage (`'percent'`) coordinates relative to the selection container. Defaults to `'percent'`.                     |
+| `containMarginX`         | `number`                                                                    | Horizontal whitespace around the Layout virtual paper or Text scroll viewport.                                                                                                                                |
+| `containMarginTop`       | `number`                                                                    | Independent top whitespace in screen pixels. It also positions the reading-progress rail.                                                                                                                     |
+| `containMarginBottom`    | `number`                                                                    | Independent bottom whitespace in screen pixels. It also positions the reading-progress rail.                                                                                                                  |
+| `containMarginY`         | `number`                                                                    | Deprecated symmetric vertical whitespace fallback. It is ignored when either independent vertical margin is supplied.                                                                                         |
 | `showPageBrowser`        | `boolean`                                                                   | Shows the left-side browser. Layout mode exposes page, highlight, and bookmark tabs; Text mode exposes only highlight and bookmark tabs. Layout thumbnails share the lazy-loading cache. Defaults to `false`. |
 
 The existing-highlight popover can use range-specific data and delegate the comment lifecycle to the host:
@@ -420,7 +420,7 @@ The existing `onTextSelectionChange`, `onTextSelectionEnd`, and `onSelectText` c
 
 ### Demo Browser Storage
 
-The browser Demo persists annotation metadata to localStorage keyed by filename. Layout and text-mode annotations share `{ version: 4, ranges: ReaderSelectionRange[], rects: ReaderSelectionRectangle[], paintings: Record<string, DrawingValue> }` under `hamster-reader-demo:highlights:{filename}`. Layout reading progress is stored as a precise text anchor or `{ pageNumber, verticalPercentage }` fallback under `hamster-reader-demo:layout-reading-progress:{filename}`. Text reading progress is stored as `{ currentPageNumber, anchor? }` under `hamster-reader-demo:text-reading-progress:{filename}`, and precise `ReaderBookmark[]` anchors use `hamster-reader-demo:bookmarks:{filename}`. Comments are stored under `hamster-reader-demo:comments:{filename}` as `{ version: 2, comments: ReaderComment[] }`. On read, the Demo migrates legacy comment formats (`Record<highlightId, CommentItem[]>` and `Record<highlightId, string>`) into the version 2 shape. Older unversioned bare highlight arrays, or legacy objects with flat numeric `start`/`end` and `rects`, are ignored and return `[]`. Legacy numeric Demo bookmarks are also ignored because they do not contain a text ID, text, or page-local offset and therefore cannot be safely converted to a precise bookmark. The library-level deprecated page-number bookmark API remains compatible. If the Demo has old metadata that cannot prove its location, recreate that annotation or bookmark instead.
+The browser Demo persists annotation metadata to localStorage keyed by filename. Layout and text-mode annotations share `{ version: 4, ranges: ReaderSelectionRange[], rects: ReaderSelectionRectangle[], paintings: Record<string, DrawingValue> }` under `hamster-reader-demo:highlights:{filename}`. Layout reading progress is stored as a precise text anchor or `{ pageNumber, verticalPercentage }` fallback under `hamster-reader-demo:layout-reading-progress:{filename}`. Text reading progress is stored as `{ currentPageNumber, anchor? }` under `hamster-reader-demo:text-reading-progress:{filename}`, and precise `ReaderBookmark[]` anchors use `hamster-reader-demo:bookmarks:{filename}`. Comments use the v3 HNN format below under `hamster-reader-demo:comments:{filename}`. Older unversioned bare highlight arrays, or legacy objects with flat numeric `start`/`end` and `rects`, are ignored and return `[]`. Legacy numeric Demo bookmarks are also ignored because they do not contain a text ID, text, or page-local offset and therefore cannot be safely converted to a precise bookmark. The library-level deprecated page-number bookmark API remains compatible. If the Demo has old metadata that cannot prove its location, recreate that annotation or bookmark instead.
 
 After a file parses successfully, the Demo stores that source `File` in browser-local IndexedDB. PDF files use a two-phase flow: the Demo first reads the selected file into memory with byte progress, then shows a pending card; parsing and rendering begin only after you click **加载文件**. On reload, a saved PDF is restored to the same pending card instead of being parsed automatically. The Demo labels successful persistence beside the uploaded-file details and provides a **Forget saved file** button. Clearing the saved file does not dispose the document currently being read or delete its filename-keyed annotation metadata; use the browser's site-data controls to remove all Demo storage.
 
@@ -456,17 +456,17 @@ PDF 的公开 `scrollToAnchor(anchor, options?)` 返回 `Promise<void>`，语义
 
 PDF 文字模式分页根节点（`.hamster-reader__viewport-pagination`）暴露只读 `data-pdf-text-*` 属性，供宿主在失败注入或 Playwright 失败现场抓取；它们不参与 ready 判定，只反映当前快照：
 
-| 属性 | 含义 |
-| --- | --- |
-| `data-pdf-text-generation` | 当前文档 generation |
-| `data-pdf-text-revision` | 分页状态 revision |
-| `data-pdf-text-ready` | 分页是否 ready（与控件禁用同一来源） |
-| `data-pdf-text-busy` | 翻页事务是否进行中 |
-| `data-pdf-text-gate` | 是否已接管一次翻页、等待稳定 |
-| `data-pdf-text-target-page` | 目标源页 |
-| `data-pdf-text-turn-sequence` | 已被接受的分页翻页次数；点击被忽略（未 ready/busy/gate）时不增长 |
-| `data-pdf-text-last-turn-page` | 最近一次被接受的翻页目标页（首次前缺失） |
-| `data-pdf-text-error` | 当前页加载/恢复错误（存在时） |
+| 属性                           | 含义                                                             |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `data-pdf-text-generation`     | 当前文档 generation                                              |
+| `data-pdf-text-revision`       | 分页状态 revision                                                |
+| `data-pdf-text-ready`          | 分页是否 ready（与控件禁用同一来源）                             |
+| `data-pdf-text-busy`           | 翻页事务是否进行中                                               |
+| `data-pdf-text-gate`           | 是否已接管一次翻页、等待稳定                                     |
+| `data-pdf-text-target-page`    | 目标源页                                                         |
+| `data-pdf-text-turn-sequence`  | 已被接受的分页翻页次数；点击被忽略（未 ready/busy/gate）时不增长 |
+| `data-pdf-text-last-turn-page` | 最近一次被接受的翻页目标页（首次前缺失）                         |
+| `data-pdf-text-error`          | 当前页加载/恢复错误（存在时）                                    |
 
 宿主无需新增回调。归因必须按**同一 generation 内的差值**分段，顺序固定，不要用绝对值或在 generation 变化时比较：
 
@@ -476,7 +476,7 @@ PDF 文字模式分页根节点（`.hamster-reader__viewport-pagination`）暴�
 
 ## Comments
 
-`Reader` exposes a purely controlled comments API. There is no `defaultComments` prop and no uncontrolled mode: the host owns the comment list and `Reader` never mutates it. The library ships no comment UI; the host owns presentation (panel, editor, badges). The existing `onCommentHighlight` prop is unchanged and remains the popover 评论 entry point for creating a comment from a highlight.
+`Reader` keeps comments controlled by the host and provides a right sidebar in PDF layout, PDF text and EPUB. Pass `comments` and `onCommentsChange` to enable editing, or pass just `comments` for a read-only sidebar. Open it with the comment icon, a highlight's comment count, or 评论 in the selection popover. Commenting on a new text selection first saves it as a highlight. Comment bodies are plain text. Replies inherit the parent's highlight bindings.
 
 ```ts
 type ReaderComment = {
@@ -486,36 +486,78 @@ type ReaderComment = {
   createdAt: number
   updatedAt?: number
   parentId: string | null // null for root comments; set for replies
+  author?: string
 }
 ```
 
 ### Props
 
-| Prop               | Type                                                                          | Description                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `comments`         | `readonly ReaderComment[]`                                                    | Controlled comment list. Reader does not mutate this array.                                     |
-| `onCommentsChange` | `(next: readonly ReaderComment[], detail: ReaderCommentChangeDetail) => void` | Fired with the next comment list and a change detail. The host applies `next` to its own state. |
+| Prop               | Type                          | Description                                                                                                                                         |
+| ------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comments`         | `readonly ReaderComment[]`    | Controlled comment list. Reader does not mutate this array.                                                                                         |
+| `onCommentsChange` | `ReaderCommentsChangeHandler` | Called with the next list and change detail. Return a promise for asynchronous saves. A rejected save shows an error and keeps the draft available. |
+| `commentsError`    | `string`                      | Displays a host error in the sidebar, such as a failed load.                                                                                        |
 
 `detail.source` is one of `'add'`, `'reply'`, `'update'`, `'delete'`, `'bind-highlights'`, or `'external-sync'`. The detail may also carry `commentId`, `parentId`, and `highlightIds` for the affected entities.
 
 ```tsx
-import { useState } from 'react'
-import { Reader } from '@hamster-note/reader'
-import type { ReaderComment } from '@hamster-note/reader'
+import { useEffect, useMemo, useState } from 'react'
+import { Reader, createReaderCommentStorage } from '@hamster-note/reader'
+import type { ReaderComment, ReaderProps } from '@hamster-note/reader'
 
-export function App({ document }) {
-  // 受控模式：Reader 不内部修改 comments，由 onCommentsChange 回调外部更新
-  const [comments, setComments] = useState<readonly ReaderComment[]>([])
-
+// Mount with key={fileId} so each document has its own controlled state.
+export function DocumentReader({
+  fileId,
+  ...reader
+}: ReaderProps & { fileId: string }) {
+  const store = useMemo(
+    () =>
+      createReaderCommentStorage({
+        read: () => localStorage.getItem(`comments:${fileId}`),
+        write: (json) => localStorage.setItem(`comments:${fileId}`, json)
+      }),
+    [fileId]
+  )
+  const [comments, setComments] = useState<readonly ReaderComment[]>()
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    let active = true
+    void store.load().then(
+      (loaded) => {
+        if (active) setComments(loaded)
+      },
+      () => {
+        if (active) setError('无法加载评论')
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [store])
   return (
     <Reader
-      document={document}
-      comments={comments}
-      onCommentsChange={(next) => setComments(next)}
+      {...reader}
+      comments={comments ?? []}
+      commentsError={error}
+      onCommentsChange={
+        comments &&
+        (async (next, detail) => {
+          await store.save(next, detail)
+          setComments(next)
+        })
+      }
     />
   )
 }
 ```
+
+Pass asynchronous `read` and `write` functions for IndexedDB or a remote adapter. The `ReaderCommentStorage` contract loads a document's complete comment list and saves the next snapshot after add, reply, edit or confirmed subtree deletion. A host can implement `save(next, detail)` directly to apply individual mutations or perform conflict detection. The host owns concurrency across readers and external writes.
+
+### HNN storage
+
+The built-in adapter serializes `{ version: 3, comments: ReaderCommentDocument[] }`. Every comment document has `id`, `name`, `thumbnail`, `metadata`, and `notes`. The `notes` object has `schemaVersion: 1` and a ProseMirror `doc` with one paragraph per line. The `comment` extension holds `highlightIds`, `parentId`, `createdAt`, and optional `updatedAt` and `author`. Use `encodeReaderComment` / `decodeReaderComment` for per-record storage, `serializeComments` / `parseComments` for the v3 container, and `createReaderComment` to construct a new runtime comment.
+
+The decoder reads v2 snapshots and legacy highlight-to-string or highlight-to-array maps. The next successful save writes v3 under the original key. Malformed entries are skipped, unknown numeric versions return an empty list, and duplicate IDs invalidate a versioned snapshot. The v3 decoder supports plain-text paragraphs.
 
 ### Helpers
 
@@ -531,7 +573,7 @@ The package exports pure helpers for deriving views over the comment list:
 
 ### Highlight badge counts
 
-`IntermediateDocumentViewer` derives range badge counts as `commentCountByRangeId ?? (comments ? getCommentCountByHighlightId(comments) : undefined)`. An explicitly supplied `commentCountByRangeId` always wins. `commentCountByRectId` is never derived from `comments`.
+`Reader` derives range badge counts from `comments` across all three modes. An explicitly supplied `commentCountByRangeId` takes precedence. Rectangular-selection badges continue to take their counts from `commentCountByRectId`.
 
 ### Undo/redo
 
@@ -539,7 +581,7 @@ Comments are excluded from `ReaderAnnotationHistoryValue`; undo/redo does not to
 
 ### Demo behavior
 
-The browser Demo persists comments in localStorage (see Demo Browser Storage) and prunes bindings when a highlight is deleted: removing a highlight removes it from every comment's `highlightIds`, and comments left with zero bindings are deleted together with their reply subtree.
+The browser Demo persists comments in localStorage and prunes bindings when a highlight is deleted. Comments that lose their last binding are deleted with their replies. Comments created without a highlight remain available.
 
 ## Annotation History (undo/redo)
 
@@ -655,7 +697,9 @@ export function App({ document }) {
   const selectionRef = useRef<ReaderSelectionRef>(null)
   const [ranges, setRanges] = useState<ReaderSelectionRange[]>([])
   const [rects, setRects] = useState<ReaderSelectionRectangle[]>([])
-  const [pagePaintings, setPagePaintings] = useState<NonNullable<ReaderAnnotationHistoryValue['pagePaintings']>>({})
+  const [pagePaintings, setPagePaintings] = useState<
+    NonNullable<ReaderAnnotationHistoryValue['pagePaintings']>
+  >({})
 
   return (
     <Reader
@@ -668,7 +712,8 @@ export function App({ document }) {
       onAnnotationHistoryChange={(next: ReaderAnnotationHistoryValue) => {
         setRanges(next.ranges)
         setRects(next.rects)
-        if (next.pagePaintings !== undefined) setPagePaintings(next.pagePaintings)
+        if (next.pagePaintings !== undefined)
+          setPagePaintings(next.pagePaintings)
       }}
     />
   )

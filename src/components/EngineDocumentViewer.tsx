@@ -90,7 +90,7 @@ type Props = IntermediateDocumentViewerProps & {
   readonly onEngineDisposal?: (completion: Promise<void>) => void
   readonly enginePopoverContext?: Pick<
     DefaultPopoverContext,
-    'onHighlightColorChange' | 'onCommentHighlight'
+    'onHighlightColorChange' | 'onCommentSelection' | 'onCommentHighlight'
   >
   readonly engineDarkMode?: boolean
   readonly engineSource?: ReaderEngineSource
@@ -2242,6 +2242,7 @@ export function EngineDocumentViewer(props: Props) {
               navigate(pageNumberOf(rectangle.selectionId))
           }}
           commentCountByRangeId={commentCounts(props)}
+          onOpenHighlightComments={props.onOpenHighlightComments}
           commentCountByRectId={props.commentCountByRectId}
           bookmarks={props.bookmarks}
           onToggleBookmark={bookmarkToggleHandler()}

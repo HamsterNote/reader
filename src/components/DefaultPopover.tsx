@@ -52,6 +52,7 @@ export type DefaultPopoverContext = {
   readonly onUpdateRange?: (range: ReaderSelectionRange) => void
   /** range 删除回调（对应 Reader 的 onRemoveRange），用于删除高亮 */
   readonly onRemoveRange?: (id: string) => void
+  readonly onCommentSelection?: () => void
   /**
    * 已有高亮评论回调。
    * 提供时 DefaultHighlightPopover 会渲染评论按钮，点击后调用并传入当前选中的 range。
@@ -84,12 +85,12 @@ const getPopoverClassName = (darkMode: boolean | undefined): string => {
  *
  * 桌面端（pointerType === 'mouse'）正常走 click 事件。
  */
-function MobileSafeHighlightButton({
-  selectionRef
+function SelectionActionButton({
+  onAction,
+  children
 }: {
-  selectionRef: {
-    readonly current: ReaderSelectionRef | null
-  }
+  onAction: () => void
+  children: string
 }) {
   // 标记下一个 click 事件已被 pointerdown 处理，需跳过
   const skipNextClickRef = useRef(false)
@@ -123,9 +124,9 @@ function MobileSafeHighlightButton({
       event.preventDefault()
       event.stopPropagation()
       markNextClickAsHandled()
-      selectionRef.current?.confirm()
+      onAction()
     },
-    [markNextClickAsHandled, selectionRef]
+    [markNextClickAsHandled, onAction]
   )
 
   const handleClick = useCallback(() => {
@@ -136,8 +137,8 @@ function MobileSafeHighlightButton({
       return
     }
 
-    selectionRef.current?.confirm()
-  }, [clearResetTimer, selectionRef])
+    onAction()
+  }, [clearResetTimer, onAction])
 
   return (
     <Button
@@ -148,7 +149,7 @@ function MobileSafeHighlightButton({
       onPointerDown={handlePointerDown}
       onClick={handleClick}
     >
-      高亮
+      {children}
     </Button>
   )
 }
@@ -299,7 +300,16 @@ export function DefaultSelectionPopover(props: DefaultPopoverContext) {
       // 阻止 mousedown 默认行为：点击按钮时不会抢走选区焦点、不会折叠选区
       onMouseDown={(e) => e.preventDefault()}
     >
-      <MobileSafeHighlightButton selectionRef={props.selectionRef} />
+      <SelectionActionButton
+        onAction={() => props.selectionRef.current?.confirm()}
+      >
+        高亮
+      </SelectionActionButton>
+      {props.onCommentSelection && (
+        <SelectionActionButton onAction={props.onCommentSelection}>
+          评论
+        </SelectionActionButton>
+      )}
       <HighlightColorPicker {...props} selectedRangeId={null} />
     </div>
   )

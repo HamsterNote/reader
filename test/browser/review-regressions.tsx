@@ -17,6 +17,7 @@ import type {
   ReaderSelectionRef
 } from '../../src/types/selection'
 import type { ReaderSelectedTextSegment } from '../../src/components/selection/selectionPayloadSerializer'
+import { createReaderCommentStorage } from '../../src/storage/commentStorage'
 import '../../src/styles/index.scss'
 
 configurePdfJsWorker(`${location.origin}/pdfjs-worker/pdf.worker.min.mjs`)
@@ -318,6 +319,19 @@ const api = {
   update(next: Props) {
     props = { ...props, ...next }
     render()
+  },
+  async enableComments(key: string) {
+    const store = createReaderCommentStorage({
+      read: () => localStorage.getItem(key),
+      write: (value) => localStorage.setItem(key, value)
+    })
+    api.update({
+      comments: await store.load(),
+      onCommentsChange: async (comments) => {
+        await store.save(comments)
+        api.update({ comments })
+      }
+    })
   }
 }
 declare global {

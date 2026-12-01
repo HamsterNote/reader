@@ -49,6 +49,7 @@ type ExpectedReaderComment = {
   readonly createdAt: number
   readonly updatedAt?: number
   readonly parentId: string | null
+  readonly author?: string
 }
 
 type ReaderCommentMatchesExpected = IsEqual<

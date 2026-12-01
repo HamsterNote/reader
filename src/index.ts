@@ -91,8 +91,21 @@ export type {
   ReaderComment,
   ReaderCommentChangeDetail,
   ReaderCommentChangeSource,
+  ReaderCommentDocument,
+  ReaderCommentStorage,
+  ReaderCommentsChangeHandler,
   ReaderCommentThreadNode
 } from './types/comments'
+export {
+  READER_COMMENT_STORAGE_VERSION,
+  createReaderComment,
+  createReaderCommentStorage,
+  decodeReaderComment,
+  encodeReaderComment,
+  parseComments,
+  removeCommentSubtree,
+  serializeComments
+} from './storage/commentStorage'
 export { getDefaultBottomBarHighlightColor } from './components/Reader/defaultBottomBarConfig'
 export type { ReaderFontScale } from './types/fontScale'
 export type { ReaderColorOption } from './types/readerOptions'
