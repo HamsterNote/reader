@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import { isPdfLayoutReady, observePdfLayout } from './pdfLayoutReady'
 import { pdfHighlightFill } from './pdfSelectionPaint'
 import { usePdfTouchSelection, pdfCaretAtPoint } from './pdfTouchSelection'
@@ -2643,9 +2644,13 @@ export const PdfDocumentViewer = forwardRef<
         createPortal(
           <div className='hamster-reader__pdf-hidden-undo' role='status'>
             <span>已恢复所选页面</span>
-            <button type='button' onClick={props.onHiddenPagesRestoreUndo}>
+            <Button
+              size='small'
+              type='button'
+              onClick={props.onHiddenPagesRestoreUndo}
+            >
               撤销
-            </button>
+            </Button>
           </div>,
           window.document.body
         )}

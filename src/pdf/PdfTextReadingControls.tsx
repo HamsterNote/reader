@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import type { PaginationDiagnostics } from '../types/paginationDiagnostics'
 
 export function PdfTextReadingControls({
@@ -60,9 +61,9 @@ export function PdfTextReadingControls({
       {failed && (
         <div role='alert' className='hamster-reader__engine-error'>
           无法加载文字
-          <button type='button' onClick={onRetry}>
+          <Button size='small' type='button' onClick={onRetry}>
             重试
-          </button>
+          </Button>
         </div>
       )}
     </>

@@ -8,7 +8,9 @@ const repo = resolve(import.meta.dirname, '..')
 const server = await createServer({
   configFile: false,
   root: repo,
+  cacheDir: 'node_modules/.vite-pagination-input',
   plugins: [react()],
+  optimizeDeps: { entries: ['test/browser/pagination-input.html'] },
   server: { host: '127.0.0.1', port: 0 }
 })
 let browser
@@ -90,10 +92,19 @@ try {
     'PASS pointer capture press -> leave -> release counts 0 and keyboard still pages'
   )
 
-  assert.deepEqual(errors, [])
+  const previous = page.getByLabel('上一页', { exact: true })
+  await page.getByRole('button', { name: 'First page' }).click()
+  assert(await previous.isDisabled())
+  assert(await next.isEnabled())
+  await page.getByRole('button', { name: 'Last page' }).click()
+  assert(await next.isDisabled())
+  assert(await previous.isEnabled())
   console.log(
-    '2 passed / 0 failed; real Chromium pointer + keyboard regression'
+    'PASS first and last page disable only the corresponding direction'
   )
+
+  assert.deepEqual(errors, [])
+  console.log(`3 passed / 0 failed; Chromium ${browser.version()}`)
 } finally {
   await browser?.close()
   await server.close()

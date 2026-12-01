@@ -1,3 +1,5 @@
+import { Button } from '@hamster-note/components'
+
 type EdgeCropActionsProps = {
   readonly canHidePage: boolean
   readonly onApplyPage: () => void
@@ -11,31 +13,33 @@ export function EdgeCropActions(props: EdgeCropActionsProps) {
       className='hamster-reader__edge-crop-actions'
       data-edge-crop-action='true'
     >
-      <button
+      <Button
         type='button'
-        className='hamster-reader__edge-crop-action hamster-reader__edge-crop-action--page'
+        size='large'
+        variant='primary'
         data-testid='edge-crop-apply-page'
         onClick={props.onApplyPage}
       >
         应用到当前页
-      </button>
-      <button
+      </Button>
+      <Button
         type='button'
-        className='hamster-reader__edge-crop-action hamster-reader__edge-crop-action--all'
+        size='large'
         data-testid='edge-crop-apply-all'
         onClick={props.onApplyAll}
       >
         应用到全部
-      </button>
-      <button
+      </Button>
+      <Button
         type='button'
-        className='hamster-reader__edge-crop-action hamster-reader__edge-crop-action--hide'
+        size='large'
+        variant='danger'
         data-testid='edge-crop-hide-page'
         disabled={!props.canHidePage}
         onClick={props.onHidePage}
       >
         隐藏当前页
-      </button>
+      </Button>
     </div>
   )
 }

@@ -2,7 +2,7 @@ import type { ReaderHighlightDragHandoff } from '../../types/highlightDrag'
 import { createFlowTextReadiness } from '../reading/flowTextReadiness'
 import { pagePercentage, intersects } from '../../viewportPosition'
 import { createPaintingSettings } from '../../painting/paintingSettings'
-import { Loading } from '@hamster-note/components'
+import { Button, Loading } from '@hamster-note/components'
 import type {
   LayeredEditorTool,
   EditorDocument,
@@ -4124,14 +4124,15 @@ function ViewerContent({
     selectedHighlight && onCommentHighlight ? (
       <div className='hamster-reader__highlight-popover'>
         {resolvedHighlightPopover}
-        <button
+        <Button
+          size='small'
           type='button'
           className='hamster-reader__highlight-comment-button'
           disabled={commentingRangeId !== null}
           onClick={handleCommentHighlight}
         >
           评论
-        </button>
+        </Button>
       </div>
     ) : (
       resolvedHighlightPopover

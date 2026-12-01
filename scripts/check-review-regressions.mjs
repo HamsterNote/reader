@@ -13,6 +13,8 @@ const output = resolve(
 await mkdir(output, { recursive: true })
 const server = await createServer({
   root: repo,
+  cacheDir: 'node_modules/.vite-review-regressions',
+  optimizeDeps: { entries: ['test/browser/review-regressions.tsx'] },
   server: {
     host: '127.0.0.1',
     port: 0,
@@ -22,7 +24,8 @@ const server = await createServer({
 await server.listen()
 const base = `http://127.0.0.1:${server.httpServer.address().port}`
 const browser = await chromium.launch({ headless: true })
-const report = { cases: [] }
+const report = { chromium: browser.version(), cases: [] }
+const componentCase = process.env.READER_COMPONENT_CASE
 async function open(page, format, bytes, props = {}) {
   await page.evaluate(
     ({ format, bytes, props }) =>
@@ -70,6 +73,155 @@ async function confirm(page) {
     () => window.readerRegression.state.ranges.length > 0
   )
   return page.evaluate(() => window.readerRegression.state.ranges.at(-1))
+}
+
+async function checkDeletion(page, pdf) {
+  const { ranges } = JSON.parse(
+    await readFile(
+      resolve(repo, 'test/compat/fixtures/highlights/pdf-two-column.v4.json')
+    )
+  )
+  await page.evaluate(
+    ({ bytes, ranges }) =>
+      window.readerRegression.openDeletionCases(bytes, ranges),
+    { bytes: [...pdf], ranges }
+  )
+  await page.getByRole('button', { name: '目录', exact: true }).click()
+  const sidebar = page.getByTestId('page-browser')
+  const close = sidebar.getByRole('button', { name: '关闭页面浏览' })
+  await close.waitFor()
+  assert(await close.evaluate((button) => button === document.activeElement))
+  const surface = () =>
+    sidebar.evaluate((nav) => getComputedStyle(nav).backgroundColor)
+  const lightSurface = await surface()
+  await update(page, { darkMode: true, themeColor: '#1c5aa0' })
+  assert.notEqual(await surface(), lightSurface)
+  const theme = await page.getByTestId('reader-root').evaluate((root) => {
+    const style = getComputedStyle(root)
+    return [
+      root.dataset.mode,
+      style.getPropertyValue('--hamster-reader-theme-color').trim()
+    ]
+  })
+  assert.deepEqual(theme, ['dark', '#1c5aa0'])
+  await update(page, { darkMode: false })
+  assert.equal(await surface(), lightSurface)
+  for (const { tab, title, target, other, key, deleted } of [
+    {
+      tab: '书签',
+      title: '删除书签？',
+      target: 'First bookmark',
+      other: 'Second bookmark',
+      key: 'bookmarks',
+      deleted: 'First bookmark'
+    },
+    {
+      tab: '高亮',
+      title: '删除高亮？',
+      target: ranges[0].text,
+      other: ranges[1].text,
+      key: 'ranges',
+      deleted: ranges[0].id
+    }
+  ]) {
+    await sidebar.getByRole('tab', { name: tab, exact: true }).click()
+    const row = sidebar.getByRole('button', {
+      name: `跳转到${tab}：${target}`,
+      exact: true
+    })
+    const survivor = sidebar.getByRole('button', {
+      name: `跳转到${tab}：${other}`,
+      exact: true
+    })
+    const remove = sidebar.getByRole('button', {
+      name: `删除${tab}：${target}`,
+      exact: true
+    })
+    const dialog = page.getByRole('dialog', { name: title })
+    await remove.click()
+    await dialog
+      .getByText(`删除“${target}”${tab}后无法恢复。`, { exact: true })
+      .waitFor()
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert(await row.isVisible())
+    assert(await survivor.isVisible())
+    assert.deepEqual(
+      await page.evaluate((key) => window.readerRegression.deletions[key], key),
+      []
+    )
+    await remove.click()
+    await dialog.getByRole('button', { name: '删除', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await row.waitFor({ state: 'detached' })
+    assert(await survivor.isVisible())
+    assert.deepEqual(
+      await page.evaluate((key) => window.readerRegression.deletions[key], key),
+      [deleted]
+    )
+  }
+}
+
+async function createScanFixture(page) {
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 300
+    const context = canvas.getContext('2d')
+    context.fillStyle = 'white'
+    context.fillRect(0, 0, 400, 300)
+    context.fillStyle = 'black'
+    context.font = '20px sans-serif'
+    context.fillText('Scanned text', 20, 36)
+    return canvas.toDataURL('image/png')
+  })
+  const scan = await PDFDocument.create()
+  const image = await scan.embedPng(png)
+  for (let index = 0; index < 2; index++)
+    scan
+      .addPage([400, 300])
+      .drawImage(image, { x: 0, y: 0, width: 400, height: 300 })
+  return { scan, png }
+}
+
+async function checkLoading(page, scan, png) {
+  await page.evaluate(
+    ({ bytes, png }) => window.readerRegression.openLayoutLoading(bytes, png),
+    { bytes: [...scan], png }
+  )
+  const loading = page.getByTestId('intermediate-page-ocr-loading-1')
+  await loading.getByText('OCR 识别中…', { exact: true }).waitFor()
+  assert.equal(
+    await page.getByTestId('intermediate-page-ocr-loading-2').count(),
+    0
+  )
+  await page.waitForFunction(
+    () => window.readerRegression.state.ocrPages.length === 0
+  )
+  await page.evaluate(() => window.readerRegression.finishOcr())
+  await loading.waitFor({ state: 'detached' })
+  await page.locator('[data-text-id="ocr-1-word"]').waitFor()
+  assert.deepEqual(
+    await page.evaluate(() => window.readerRegression.state.ocrPages),
+    [1]
+  )
+
+  await page.evaluate(
+    (png) => window.readerRegression.openProgressLoading(png),
+    png
+  )
+  const slider = page.getByRole('slider', { name: '版面阅读进度' })
+  const box = await slider.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.9)
+  await page.mouse.down()
+  const spinner = slider.locator('.hn-loading--small')
+  await spinner.waitFor()
+  await page.evaluate(() => window.readerRegression.finishPreview())
+  const image = slider.getByTestId('reading-progress-preview-2')
+  await image.waitFor()
+  await image.evaluate((element) => element.decode())
+  await spinner.waitFor({ state: 'detached' })
+  await page.mouse.up()
 }
 
 async function checkSpineNavigation(page, epub, label, result) {
@@ -352,6 +504,25 @@ async function run(mobile) {
     const pdf = await readFile(
       resolve(repo, 'test/compat/fixtures/pdf/two-column.pdf')
     )
+    if (componentCase === 'confirm') {
+      await checkDeletion(page, pdf)
+      assert.deepEqual(errors, [])
+      result.checks.push(
+        'Bookmark and highlight: cancel keeps both rows and calls 0 times, confirm removes only the target and calls once'
+      )
+      result.passed = true
+      return
+    }
+    if (componentCase === 'loading') {
+      const { scan, png } = await createScanFixture(page)
+      await checkLoading(page, await scan.save(), png)
+      assert.deepEqual(errors, [])
+      result.checks.push(
+        'Layout OCR overlay appears only on page 1, then yields to recognized text; progress spinner yields to the decoded page 2 preview'
+      )
+      result.passed = true
+      return
+    }
     await open(page, 'pdf', pdf, { pageRange: { start: 2, end: 2 } })
     await page.waitForFunction(
       () => document.querySelectorAll('.pdfViewer .page').length === 2
@@ -458,25 +629,7 @@ async function run(mobile) {
     result.checks.push(
       'compatibility character: real PDF text layer preserves legacy x offset 2 and restores highlighter'
     )
-
-    const png = await page.evaluate(() => {
-      const canvas = document.createElement('canvas')
-      canvas.width = 400
-      canvas.height = 300
-      const context = canvas.getContext('2d')
-      context.fillStyle = 'white'
-      context.fillRect(0, 0, 400, 300)
-      context.fillStyle = 'black'
-      context.font = '20px sans-serif'
-      context.fillText('Scanned text', 20, 36)
-      return canvas.toDataURL('image/png')
-    })
-    const scan = await PDFDocument.create()
-    const image = await scan.embedPng(png)
-    for (let index = 0; index < 2; index++)
-      scan
-        .addPage([400, 300])
-        .drawImage(image, { x: 0, y: 0, width: 400, height: 300 })
+    const { scan } = await createScanFixture(page)
     await open(page, 'pdf', await scan.save(), {
       ocr: { enabled: true, pages: [1] }
     })
@@ -564,7 +717,7 @@ async function run(mobile) {
 }
 try {
   await run(false)
-  await run(true)
+  if (!componentCase) await run(true)
 } finally {
   await browser.close()
   await server.close()

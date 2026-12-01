@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import { legacyVirtualPaperProgress } from '../pdf/legacyVirtualPaperProgress'
 import { getSelectionGroup } from './selection/selectionGroups'
 import {
@@ -2182,7 +2183,8 @@ export function EngineDocumentViewer(props: Props) {
         {error && (
           <div role='alert' className='hamster-reader__engine-error'>
             <p>{error}</p>
-            <button
+            <Button
+              size='small'
               type='button'
               onClick={() => {
                 setError(null)
@@ -2190,7 +2192,7 @@ export function EngineDocumentViewer(props: Props) {
               }}
             >
               重试
-            </button>
+            </Button>
           </div>
         )}
         <PageBrowser

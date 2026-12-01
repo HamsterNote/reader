@@ -1,3 +1,4 @@
+import { Button, Icon, Loading } from '@hamster-note/components'
 import type { ReaderHighlightDragHandoff } from '../types/highlightDrag'
 import type {
   PaneToolbarLayout,
@@ -2335,6 +2336,7 @@ export function Reader({
 
   const rootClassName = [
     'hamster-reader',
+    'hn-theme',
     darkMode ? `hamster-reader--dark-${resolvedRenderMode}` : undefined,
     className
   ]
@@ -2508,7 +2510,7 @@ export function Reader({
       }
 
       return (
-        <Suspense fallback={<div role='status'>正在加载文档…</div>}>
+        <Suspense fallback={<Loading text='正在加载文档…' />}>
           <LayoutViewer
             chromeVisible={chromeVisible}
             onToggleChrome={tapZonesEnabled ? toggleChrome : undefined}
@@ -2688,6 +2690,7 @@ export function Reader({
             ref={readerRootRef}
             className={rootClassName}
             data-testid='reader-root'
+            data-mode={darkMode ? 'dark' : 'light'}
             data-reading-header-inset={overlayHeaderInset}
             data-pane-toolbar-boundary='true'
             style={
@@ -2753,21 +2756,11 @@ export function Reader({
                   data-testid='file-input'
                 />
                 <div className='hamster-reader__upload-content'>
-                  <svg
+                  <Icon
+                    name='upload'
+                    label='Upload'
                     className='hamster-reader__upload-icon'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                    aria-label='Upload'
-                  >
-                    <title>Upload icon</title>
-                    <path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' />
-                    <polyline points='17 8 12 3 7 8' />
-                    <line x1='12' y1='3' x2='12' y2='15' />
-                  </svg>
+                  />
                   <p className='hamster-reader__upload-text'>
                     {isDragging
                       ? 'Drop document here'
@@ -2847,20 +2840,11 @@ export function Reader({
                 className='hamster-reader__file-info'
                 data-testid='file-info'
               >
-                <svg
+                <Icon
+                  name='file'
+                  label='File'
                   className='hamster-reader__file-icon'
-                  viewBox='0 0 24 24'
-                  fill='none'
-                  stroke='currentColor'
-                  strokeWidth='2'
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  aria-label='File'
-                >
-                  <title>File icon</title>
-                  <path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' />
-                  <polyline points='14 2 14 8 20 8' />
-                </svg>
+                />
                 <div className='hamster-reader__file-details'>
                   <p className='hamster-reader__file-name'>
                     {uploadedFile.name}
@@ -2870,14 +2854,14 @@ export function Reader({
                     {uploadedFile.type || 'unknown type'}
                   </p>
                 </div>
-                <button
+                <Button
                   type='button'
                   className='hamster-reader__upload-another'
                   onClick={handleClick}
                   data-testid='upload-another-btn'
                 >
                   Upload Another
-                </button>
+                </Button>
               </div>
             )}
           </div>

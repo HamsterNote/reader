@@ -69,6 +69,7 @@ if (offline) {
   base = `http://127.0.0.1:${server.address().port}`
 }
 const report = { command: 'yarn check:browser', offline, cases: [] }
+const bottomBarOnly = process.env.READER_BROWSER_BOTTOM_BAR === '1'
 const malicious = await JSZip.loadAsync(
   await readFile(resolve(repo, 'test/compat/fixtures/epub/duplicate-text.epub'))
 )
@@ -284,6 +285,54 @@ async function run(browserType, mobile, format, version, attack = false) {
     await page.goto(base)
     await page.locator(`[data-engine=${format}]`).waitFor()
     console.log(`${label}: engine mounted`)
+    if (bottomBarOnly) {
+      const directory = page.getByRole('button', { name: '目录', exact: true })
+      const sidebar = page.getByTestId('page-browser')
+      assert.equal(await directory.getAttribute('aria-expanded'), 'false')
+      assert.equal(await sidebar.isVisible(), false)
+      await directory.click()
+      await sidebar.waitFor()
+      assert.equal(await directory.getAttribute('aria-expanded'), 'true')
+      await sidebar.getByRole('button', { name: '关闭页面浏览' }).click()
+      await sidebar.waitFor({ state: 'hidden' })
+      assert.equal(await directory.getAttribute('aria-expanded'), 'false')
+      if (mobile) {
+        const trigger = page.getByRole('button', { name: '工具菜单' })
+        const menu = page.getByRole('menu', { name: '选择工具' })
+        await trigger.click()
+        const panel = await menu.boundingBox()
+        const pane = await page.getByTestId('reader-root').boundingBox()
+        assert(panel && pane)
+        assert(panel.x >= pane.x - 1)
+        assert(panel.x + panel.width <= pane.x + pane.width + 1)
+        const drawing = menu.getByTestId('tool-bottom-bar-drawing')
+        await drawing.focus()
+        await page.keyboard.press('Enter')
+        await trigger.click()
+        assert.equal(await drawing.getAttribute('aria-pressed'), 'true')
+        await page.keyboard.press('Escape')
+        await menu.waitFor({ state: 'hidden' })
+        assert(
+          await trigger.evaluate(
+            (element) => element === document.activeElement
+          )
+        )
+        const width = page.getByRole('spinbutton', { name: '绘图笔宽' })
+        assert.equal(await width.getAttribute('min'), '0.5')
+        assert.equal(await width.getAttribute('max'), '200')
+        assert.equal(await width.getAttribute('step'), '0.5')
+        await width.press('ArrowUp')
+        const value = Number(await width.inputValue())
+        await width.press('ArrowDown')
+        assert(Number(await width.inputValue()) < value)
+      }
+      assert.deepEqual(errors, [])
+      result.passed = true
+      console.log(
+        `PASS ${label}: directory, narrow tool menu and pen width; Chromium ${browser.version()}`
+      )
+      return
+    }
     let frame = page
     if (format === 'epub') {
       await page.waitForFunction(() =>
@@ -603,16 +652,21 @@ async function run(browserType, mobile, format, version, attack = false) {
 }
 
 try {
-  for (const browserType of [chromium, webkit]) {
-    for (const mobile of [false, true]) {
-      for (const format of ['epub', 'pdf']) {
-        for (const version of [2, 3, 4])
-          await run(browserType, mobile, format, version)
+  if (bottomBarOnly) {
+    await run(chromium, false, 'pdf', 4)
+    await run(chromium, true, 'pdf', 4)
+  } else {
+    for (const browserType of [chromium, webkit]) {
+      for (const mobile of [false, true]) {
+        for (const format of ['epub', 'pdf']) {
+          for (const version of [2, 3, 4])
+            await run(browserType, mobile, format, version)
+        }
       }
+      if (!offline) await run(browserType, false, 'epub', 4, true)
     }
-    if (!offline) await run(browserType, false, 'epub', 4, true)
+    await runReaderOutlineCases({ browserType: chromium, base, output, report })
   }
-  await runReaderOutlineCases({ browserType: chromium, base, output, report })
 } finally {
   if (server.listening) await new Promise((done) => server.close(done))
   await writeFile(
