@@ -2487,6 +2487,15 @@ export function Reader({
     !engineSource && !document && uploadedFile && !resolvedLoadingProgress
   const showDocumentContent =
     engineSource !== undefined || document?.title || emptyText
+  const onDocumentHighlight = onCommentsChange ? handleHighlight : onHighlight
+  const onDefaultCommentSelection = whenEnabled(
+    Boolean(onCommentsChange),
+    handleCommentSelection
+  )
+  const onDefaultCommentHighlight = whenEnabled(
+    onCommentHighlight !== undefined || hasCommentSidebar,
+    handleDefaultCommentHighlight
+  )
   const defaultSelectionPopoverNode = selectionPopover ?? (
     <DefaultSelectionPopover
       darkMode={darkMode}
@@ -2497,10 +2506,7 @@ export function Reader({
       ranges={resolvedRanges}
       onUpdateRange={handleUpdateRange}
       onRemoveRange={onRemoveRange}
-      onCommentSelection={whenEnabled(
-        Boolean(onCommentsChange),
-        handleCommentSelection
-      )}
+      onCommentSelection={onDefaultCommentSelection}
     />
   )
   const defaultHighlightPopoverNode =
@@ -2515,10 +2521,7 @@ export function Reader({
         ranges={resolvedRanges}
         onUpdateRange={handleUpdateRange}
         onRemoveRange={onRemoveRange}
-        onCommentHighlight={whenEnabled(
-          onCommentHighlight !== undefined || hasCommentSidebar,
-          handleDefaultCommentHighlight
-        )}
+        onCommentHighlight={onDefaultCommentHighlight}
       />
     ))
   const layoutSelectionPopoverNode = engineSource
@@ -2585,7 +2588,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onCommentsChange ? handleHighlight : onHighlight}
+            onHighlight={onDocumentHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
@@ -2629,14 +2632,8 @@ export function Reader({
             engineDarkMode={darkMode}
             enginePopoverContext={{
               onHighlightColorChange: handleHighlightColorChange,
-              onCommentSelection: whenEnabled(
-                Boolean(onCommentsChange),
-                handleCommentSelection
-              ),
-              onCommentHighlight:
-                onCommentHighlight || hasCommentSidebar
-                  ? handleDefaultCommentHighlight
-                  : undefined
+              onCommentSelection: onDefaultCommentSelection,
+              onCommentHighlight: onDefaultCommentHighlight
             }}
             textReadingProgress={resolvedTextReadingProgress}
             onTextReadingProgressChange={handleTextReadingProgressChange}
@@ -2710,7 +2707,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onCommentsChange ? handleHighlight : onHighlight}
+            onHighlight={onDocumentHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
