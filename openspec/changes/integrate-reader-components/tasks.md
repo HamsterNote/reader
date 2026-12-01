@@ -17,4 +17,4 @@
 ## 3. 验收证据
 
 - [x] 3.1 执行 `yarn build:all`、`yarn build:webview`、`yarn verify:webview`、`yarn typecheck`、`yarn test:run`、`yarn test:router` 及四条 Chromium 冒烟用例，逐项核对退出码和行为判据。
-- [ ] 3.2 在 PR 记录接入清单、保留项和理由、依赖和 SCSS diff、命令及原始结果。证据注明提交 SHA、环境和时间，确认安装包标识到阶段 1 的 `0.4.0-beta.0`。
+- [x] 3.2 在 PR 记录接入清单、保留项和理由、依赖和 SCSS diff、命令及原始结果。证据注明提交 SHA、环境和时间，确认安装包标识到阶段 1 的 `0.4.0-beta.0`。
