@@ -316,6 +316,65 @@ try {
 
   {
     const before = await start()
+    const startPoint = before.anchor
+    const finalPoint = { x: startPoint.x + 24, y: startPoint.y + 18 }
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    await dispatch(startPoint, [{ type: 'gesturestart', scale: 1 }])
+    await dispatch(finalPoint, [{ type: 'gesturechange', scale: 1.5 }])
+    await page.clock.runFor(32)
+    const pinched = await metrics()
+    near(pinched.scale / before.scale, 1.5, 0.01, 'gesture scale before wheel')
+    const ended = await dispatch(finalPoint, [
+      { type: 'gestureend', scale: 1.5, x: startPoint.x, y: startPoint.y },
+      { deltaY: -100, ctrlKey: true }
+    ])
+    assert.deepEqual(ended.prevented, [true, true])
+    await page.clock.runFor(16)
+    const matched = await metrics()
+    near(
+      matched.scale,
+      pinched.scale,
+      0.001,
+      'first wheel after gestureend is absorbed at the last midpoint'
+    )
+    const far = await dispatch(startPoint, [{ deltaY: -100, ctrlKey: true }])
+    assert.deepEqual(far.prevented, [true])
+    await page.clock.runFor(32)
+    const independent = await metrics()
+    near(
+      independent.scale / matched.scale,
+      Math.exp(0.2),
+      0.01,
+      'wheel away from last midpoint zooms within the tail window'
+    )
+    await page.clock.resume()
+    report.firstWheelAfterGestureEnd = {
+      pinchScale: pinched.scale / before.scale,
+      nearbyScale: matched.scale / before.scale,
+      distantScale: independent.scale / before.scale
+    }
+  }
+
+  {
+    const before = await start()
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+    const initialWrites = (await probe()).scales.length
+    const batch = await dispatch(before.anchor, [
+      { deltaY: -100, ctrlKey: true },
+      { deltaY: -100, metaKey: true }
+    ])
+    assert.deepEqual(batch, { prevented: [true, true], synchronousUpdates: 0 })
+    await page.clock.runFor(32)
+    const writes = (await probe()).scales.length - initialWrites
+    assert.equal(writes, 1, 'one write for mixed wheel input')
+    const scale = (await metrics()).scale / before.scale
+    near(scale, Math.exp(0.4), 0.01, 'both wheel deltas contribute to one zoom')
+    await page.clock.resume()
+    report.mixedWheelFrame = { writes, scale }
+  }
+
+  {
+    const before = await start()
     const point = before.anchor
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
     await dispatch(point, [{ deltaY: -100, metaKey: true }])
