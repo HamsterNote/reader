@@ -1,6 +1,6 @@
 {
   "name": "@hamster-note/reader",
-  "version": "3.1.1-ham439.1",
+  "version": "3.1.1",
   "description": "",
   "type": "module",
   "main": "dist/index.js",

@@ -1,3 +1,8 @@
+## [3.1.1] - 2026-12-01
+
+- HAM-444：阅读器工具栏、页面浏览、加载和确认界面复用 components 0.4 的 Web 组件与主题 token。
+- 纳入默认分支已合并的 PDF 桌面缩放、顶部留白与 EPUB 高亮交互修复。
+
 ## 3.0.4
 
 - Preserve PDF navigation while its container has no layout; wait for measured geometry, retain position and show a visible error on the 10s deadline. Upstreams the existing WebBase 3.0.2 patch before dependency migration.
