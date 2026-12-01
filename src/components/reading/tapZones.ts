@@ -18,7 +18,7 @@ export function readingBounds(paper: Element): Box {
   const box = paper.getBoundingClientRect()
   const root = paper.closest<HTMLElement>('[data-testid="reader-root"]')
   if (!root) return box
-  let { top, left, bottom } = box
+  let { top, left, bottom, right } = box
   const toolbar = root.querySelector<HTMLElement>(
     '[data-testid="tool-bottom-bar"]'
   )
@@ -32,12 +32,17 @@ export function readingBounds(paper: Element): Box {
       else bottom = Math.min(bottom, bar.top)
     }
   }
-  const sidebar = root.querySelector('.hamster-reader__page-browser--open')
-  if (sidebar) left = Math.max(left, sidebar.getBoundingClientRect().right)
+  const sidebar = root.querySelector('nav.hamster-reader__page-browser--open')
+  if (sidebar && getComputedStyle(sidebar).visibility !== 'hidden')
+    left = Math.max(left, sidebar.getBoundingClientRect().right)
+  const comments = root.querySelector(
+    '.hamster-reader__comment-sidebar.hamster-reader__page-browser--open'
+  )
+  if (comments) right = Math.min(right, comments.getBoundingClientRect().left)
   return {
     top,
     left,
-    width: Math.max(0, box.right - left),
+    width: Math.max(0, right - left),
     height: Math.max(0, bottom - top)
   }
 }

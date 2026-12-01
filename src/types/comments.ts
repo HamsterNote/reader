@@ -12,7 +12,45 @@ export type ReaderComment = {
   readonly updatedAt?: number
   /** 父评论 ID；根评论为 null。 */
   readonly parentId: string | null
+  readonly author?: string
 }
+
+/** HNN envelope used at the storage boundary. */
+export type ReaderCommentDocument = {
+  readonly id: string
+  readonly name: string
+  readonly thumbnail: string
+  readonly metadata: { readonly title: string; readonly summary: string }
+  readonly notes: {
+    readonly schemaVersion: 1
+    readonly data: {
+      readonly type: 'doc'
+      readonly content: readonly {
+        readonly type: 'paragraph'
+        readonly attrs: { readonly nodeId: string }
+        readonly content?: readonly {
+          readonly type: 'text'
+          readonly text: string
+        }[]
+      }[]
+    }
+  }
+  readonly comment: Omit<ReaderComment, 'id' | 'content'>
+}
+
+/** One store per reading document. A rejected save leaves the host's list unchanged. */
+export type ReaderCommentStorage = {
+  load(): Promise<readonly ReaderComment[]>
+  save(
+    comments: readonly ReaderComment[],
+    detail?: ReaderCommentChangeDetail
+  ): Promise<void>
+}
+
+export type ReaderCommentsChangeHandler = (
+  comments: readonly ReaderComment[],
+  detail: ReaderCommentChangeDetail
+) => void | Promise<void>
 
 /** Reader 公开评论变更来源。 */
 export type ReaderCommentChangeSource =

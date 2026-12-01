@@ -59,6 +59,7 @@ type PageBrowserProps = {
   readonly onNavigateToRange?: (id: string) => void
   /** 每个 rangeId 对应的评论数量，用于在高亮项上展示评论计数徽章。 */
   readonly commentCountByRangeId?: Readonly<Record<string, number>>
+  readonly onOpenHighlightComments?: (id: string) => void
   /** 矩形框选列表，与 ranges 一起在高亮 tab 中展示。 */
   readonly rects?: readonly ReaderSelectionRectangle[]
   /** 当前选中的矩形框选 ID。 */
@@ -393,6 +394,7 @@ export function PageBrowser({
   onSelectRange,
   onNavigateToRange,
   commentCountByRangeId,
+  onOpenHighlightComments,
   rects,
   selectedRectId,
   onSelectRect,
@@ -796,7 +798,7 @@ export function PageBrowser({
                       <span className='hamster-reader__highlight-text'>
                         {range.text || '(空选区)'}
                       </span>
-                      {commentCount > 0 && (
+                      {commentCount > 0 && !onOpenHighlightComments && (
                         <span
                           className='hamster-reader__highlight-comment-badge'
                           role='img'
@@ -809,6 +811,22 @@ export function PageBrowser({
                         </span>
                       )}
                     </Button>
+                    {commentCount > 0 && onOpenHighlightComments && (
+                      <Button
+                        type='button'
+                        variant='secondary'
+                        size='small'
+                        ghost
+                        className='hamster-reader__highlight-comment-badge'
+                        aria-label={`${commentCount} 条评论`}
+                        onClick={() => onOpenHighlightComments(range.id)}
+                      >
+                        <Icon name='comment' />
+                        <span className='hamster-reader__highlight-comment-count'>
+                          {commentCount}
+                        </span>
+                      </Button>
+                    )}
                     {onDeleteRange && (
                       <Button
                         type='button'

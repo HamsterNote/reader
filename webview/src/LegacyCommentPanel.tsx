@@ -5,7 +5,7 @@ import {
   type ReaderSelectionRange
 } from '@hamster-note/reader'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { removeCommentSubtree } from './commentStorage'
+import { removeCommentSubtree } from '../../src/storage/commentStorage'
 
 // 评论 ID 生成：优先 crypto.randomUUID，回退到时间戳+计数器
 let fallbackCommentIdCounter = 0

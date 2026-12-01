@@ -90,7 +90,7 @@ type Props = IntermediateDocumentViewerProps & {
   readonly onEngineDisposal?: (completion: Promise<void>) => void
   readonly enginePopoverContext?: Pick<
     DefaultPopoverContext,
-    'onHighlightColorChange' | 'onCommentHighlight'
+    'onHighlightColorChange' | 'onCommentSelection' | 'onCommentHighlight'
   >
   readonly engineDarkMode?: boolean
   readonly engineSource?: ReaderEngineSource
@@ -599,6 +599,10 @@ export function EngineDocumentViewer(props: Props) {
   // The file owner also supplies uncontrolled content after a source reset.
   const sharedPresent = sharedHistoryPresent(sharedHistory)
   const ranges = props.ranges ?? sharedPresent?.ranges ?? internalRanges
+  const { onCommentRangesChange } = props
+  useLayoutEffect(() => {
+    onCommentRangesChange?.(ranges)
+  }, [onCommentRangesChange, ranges])
   const rects = props.rects ?? sharedPresent?.rects ?? internalRects
   const selected = controlledSelection(props.selectedRangeId, internalSelected)
   const selectedRect = controlledSelection(props.selectedRectId, internalRectId)
@@ -2242,6 +2246,7 @@ export function EngineDocumentViewer(props: Props) {
               navigate(pageNumberOf(rectangle.selectionId))
           }}
           commentCountByRangeId={commentCounts(props)}
+          onOpenHighlightComments={props.onOpenHighlightComments}
           commentCountByRectId={props.commentCountByRectId}
           bookmarks={props.bookmarks}
           onToggleBookmark={bookmarkToggleHandler()}

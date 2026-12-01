@@ -9,6 +9,7 @@ import type {
   ReaderBookmark,
   ReaderColorOption,
   ReaderComment,
+  ReaderCommentsChangeHandler,
   ReaderData,
   ReaderEdgeCrop,
   ReaderEngineSource,
@@ -29,14 +30,7 @@ import {
   IntermediateDocument,
   type IntermediateDocumentSerialized
 } from '@hamster-note/types'
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within
-} from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -45,6 +39,7 @@ import { annotationStorageV5Key } from '../src/storage/highlightStorage'
 import { migrateLegacyDocument } from '@hamster-note/painting/core'
 
 import { App } from '../demo/App'
+import { parseComments } from '../src/storage/commentStorage'
 import { loadFileToMemory } from '../demo/fileMemoryLoader'
 import { createImagePreviewDocument } from '../demo/imagePreview'
 import { configurePdfParserForReader } from '../demo/pdfParserForReader'
@@ -605,10 +600,15 @@ function renderHighlightPopover(
   return render(renderer(range))
 }
 
-function isCommentHighlightCallback(
-  value: unknown
-): value is (highlight: ReaderSelectionRange) => Promise<ReaderSelectionRange> {
-  return typeof value === 'function'
+async function saveDemoComment(comment: ReaderComment) {
+  await waitFor(() => {
+    expect(findDocumentReaderProps()?.onCommentsChange).toBeTypeOf('function')
+  })
+  const change = findDocumentReaderProps()
+    ?.onCommentsChange as ReaderCommentsChangeHandler
+  await act(async () =>
+    change([comment], { source: 'add', commentId: comment.id })
+  )
 }
 
 function selectFile(file: File) {
@@ -2234,28 +2234,6 @@ describe('demo parser flow', () => {
       })
     })
 
-    it('resolves highlight comments with the original range reference', async () => {
-      // Given: Reader 请求宿主为一个已有高亮开启评论流程。
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Highlight Comment Document')
-      )
-      render(<App />)
-      await upload(makeFile('highlight-comment.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('comment-range', 'comment target text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      // When: 回调立即 resolve 并打开 CommentPanel。
-      const result = await callback(range)
-
-      // Then: Promise 返回同一个 range 引用，CommentPanel 可见。
-      expect(result).toBe(range)
-      expect(await screen.findByTestId('comment-panel')).toBeInTheDocument()
-    })
-
     it('does not store a highlight on selection end when autoHighlight is false', async () => {
       vi.mocked(PdfParser.encode).mockResolvedValue(
         makeRuntimeDocument('No Auto Highlight Document')
@@ -2975,421 +2953,73 @@ describe('demo parser flow', () => {
       )
     })
 
-    it('persists comment edits while the same file is being parsed again', async () => {
+    it('persists controlled comment changes during a same-file reupload', async () => {
       const fileName = 'comment-reupload.pdf'
-      const range = makeLinkedRange('comment-reupload-range', 'reupload text')
       const pendingParse = createDeferred<IntermediateDocument | undefined>()
-
       vi.mocked(PdfParser.encode).mockResolvedValueOnce(
         makeRuntimeDocument('Initial Comment Document')
       )
-
       render(<App />)
       await upload(makeFile(fileName))
-      expect(
-        await screen.findByText('Initial Comment Document')
-      ).toBeInTheDocument()
+      await screen.findByText('Initial Comment Document')
+      await waitFor(() =>
+        expect(findDocumentReaderProps()?.onCommentsChange).toBeTypeOf(
+          'function'
+        )
+      )
 
       vi.mocked(PdfParser.encode).mockReturnValueOnce(pendingParse.promise)
       await upload(makeFile(fileName))
-
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
+      const comment: ReaderComment = {
+        id: 'reupload-comment',
+        highlightIds: ['reupload-range'],
+        content: 'note added during reupload',
+        createdAt: 10,
+        parentId: null
       }
-
-      // When: CommentPanel 打开，用户填写内容并添加评论。
-      await callback(range)
-      fireEvent.change(await screen.findByLabelText('评论内容'), {
-        target: { value: 'note added during reupload' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-      fireEvent.click(screen.getByRole('button', { name: '关闭评论' }))
-
-      await waitFor(() => {
-        const stored = JSON.parse(
-          localStorage.getItem(commentStorageKey(fileName)) || '{}'
-        )
-        expect(stored).toMatchObject({
-          version: 2,
-          comments: [
-            {
-              highlightIds: [range.id],
-              content: 'note added during reupload',
-              parentId: null
-            }
-          ]
-        })
-      })
+      await saveDemoComment(comment)
+      const raw = localStorage.getItem(commentStorageKey(fileName))
+      expect(JSON.parse(raw ?? '{}')).toMatchObject({ version: 3 })
+      expect(parseComments(raw)).toEqual([comment])
 
       pendingParse.resolve(makeRuntimeDocument('Reloaded Comment Document'))
-      expect(
-        await screen.findByText('Reloaded Comment Document')
-      ).toBeInTheDocument()
+      await screen.findByText('Reloaded Comment Document')
+      await waitFor(() =>
+        expect(findDocumentReaderProps()?.comments).toEqual([comment])
+      )
     })
 
-    it('adds highlight comments through the flat controlled Reader model and persists v2', async () => {
-      // Given: Demo 已加载一个文件，Reader 请求打开评论面板。
+    it('updates the controlled Reader props after persisting HNN comments', async () => {
       const fileName = 'flat-comments.pdf'
-      const range = makeLinkedRange('flat-comment-range', 'flat comment text')
       vi.mocked(PdfParser.encode).mockResolvedValue(
         makeRuntimeDocument('Flat Comment Document')
       )
       render(<App />)
       await upload(makeFile(fileName))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const onHighlight = findDocumentReaderProps()?.onHighlight as (
-        range: unknown
-      ) => void
-      onHighlight(range)
-      expect(await screen.findByText('flat comment text')).toBeInTheDocument()
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
+      await screen.findByText('Flat Comment Document')
+      const comment: ReaderComment = {
+        id: 'flat-note',
+        highlightIds: ['range-a', 'range-b'],
+        content: 'flat note',
+        createdAt: 10,
+        parentId: null
       }
+      await saveDemoComment(comment)
 
-      // When: 用户新增一条评论。
-      await callback(range)
-      fireEvent.change(await screen.findByLabelText('评论内容'), {
-        target: { value: 'flat note' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-      fireEvent.click(screen.getByRole('button', { name: '关闭评论' }))
-
-      // Then: Reader 只收到 flat comments，不再收到显式 badge map。
-      await waitFor(() => {
-        const readerProps = findDocumentReaderProps()
-        expect(readerProps?.comments).toMatchObject([
-          {
-            highlightIds: [range.id],
-            content: 'flat note',
-            parentId: null
-          }
-        ])
-        expect(readerProps).not.toHaveProperty('commentCountByRangeId')
-        expect(readerProps).not.toHaveProperty('commentCountByRectId')
-      })
-      const stored = JSON.parse(
-        localStorage.getItem(commentStorageKey(fileName)) || '{}'
+      const reader = findDocumentReaderProps()
+      expect(reader?.comments).toEqual([comment])
+      expect(reader?.onCommentHighlight).toBeUndefined()
+      expect(reader).not.toHaveProperty('commentCountByRangeId')
+      const saved = JSON.parse(
+        localStorage.getItem(commentStorageKey(fileName)) ?? '{}'
       )
-      expect(stored).toMatchObject({
-        version: 2,
+      expect(saved).toMatchObject({
+        version: 3,
         comments: [
-          {
-            highlightIds: [range.id],
-            content: 'flat note',
-            parentId: null
-          }
+          { id: comment.id, notes: { schemaVersion: 1, data: { type: 'doc' } } }
         ]
       })
-    })
-
-    it('shows an empty state when the comment panel has no comments', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Empty Comment Document')
-      )
-      render(<App />)
-      await upload(makeFile('empty-comments.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('empty-range', 'empty range text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-
-      expect(screen.getByTestId('comment-panel')).toHaveTextContent('暂无评论')
-      expect(screen.getByText('评论 (0)')).toBeInTheDocument()
-    })
-
-    it('shows the comment count in the panel header', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Comment Count Document')
-      )
-      render(<App />)
-      await upload(makeFile('count-comments.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('count-range', 'count range text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'first comment' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      expect(screen.getByText('评论 (1)')).toBeInTheDocument()
-    })
-
-    it('renders replies nested under their parent comment', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Reply Nesting Document')
-      )
-      render(<App />)
-      await upload(makeFile('reply-nesting.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('reply-range', 'reply range text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'parent comment' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      // 回复父评论
-      fireEvent.click(screen.getByRole('button', { name: '回复' }))
-      fireEvent.change(screen.getByLabelText('回复内容'), {
-        target: { value: 'a nested reply' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '发送回复' }))
-
-      // 子评论嵌套在父评论容器内
-      const commentItems = screen.getAllByTestId(/^comment-item-/)
-      expect(commentItems).toHaveLength(2)
-      expect(commentItems[0]).toHaveTextContent('parent comment')
-      expect(commentItems[0]).toHaveTextContent('a nested reply')
-      expect(commentItems[1]).toHaveTextContent('a nested reply')
-      expect(commentItems[1]).not.toHaveTextContent('parent comment')
-    })
-
-    it('updates comment content and sets updatedAt when editing', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Edit Comment Document')
-      )
-      render(<App />)
-      await upload(makeFile('edit-comment.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('edit-range', 'edit range text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'original content' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      // 编辑评论
-      fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-      fireEvent.change(screen.getByLabelText('编辑内容'), {
-        target: { value: 'edited content' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '保存' }))
-
-      expect(screen.getByText('edited content')).toBeInTheDocument()
-      expect(screen.queryByText('original content')).not.toBeInTheDocument()
-
-      // Reader 收到的评论应包含 updatedAt
-      await waitFor(() => {
-        expect(findDocumentReaderProps()?.comments).toMatchObject([
-          {
-            content: 'edited content',
-            updatedAt: expect.any(Number)
-          }
-        ])
-      })
-    })
-
-    it('deletes only the reply when deleting a reply comment', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Delete Reply Document')
-      )
-      render(<App />)
-      await upload(makeFile('delete-reply.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('delete-reply-range', 'delete reply text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'parent keeps' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-      fireEvent.click(screen.getByRole('button', { name: '回复' }))
-      fireEvent.change(screen.getByLabelText('回复内容'), {
-        target: { value: 'reply gets deleted' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '发送回复' }))
-
-      // 删除回复：定位第二个评论项的删除按钮
-      const replyItem = screen.getAllByTestId(/^comment-item-/)[1]
-      fireEvent.click(within(replyItem).getByRole('button', { name: '删除' }))
-
-      expect(screen.queryByText('reply gets deleted')).not.toBeInTheDocument()
-      expect(screen.getByText('parent keeps')).toBeInTheDocument()
-    })
-
-    it('deletes a parent comment and all its replies', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Cascade Delete Document')
-      )
-      render(<App />)
-      await upload(makeFile('cascade-delete.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('cascade-range', 'cascade text')
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'parent to delete' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-      fireEvent.click(screen.getByRole('button', { name: '回复' }))
-      fireEvent.change(screen.getByLabelText('回复内容'), {
-        target: { value: 'child will cascade' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '发送回复' }))
-
-      // 删除父评论：定位第一个评论项自身的删除按钮
-      // （父 div 包含子评论的嵌套 div，因此用 getAllByRole 取第一个）
-      const parentItem = screen.getAllByTestId(/^comment-item-/)[0]
-      fireEvent.click(
-        within(parentItem).getAllByRole('button', { name: '删除' })[0]
-      )
-
-      expect(screen.queryByText('parent to delete')).not.toBeInTheDocument()
-      expect(screen.queryByText('child will cascade')).not.toBeInTheDocument()
-    })
-
-    it('binds a comment to multiple highlights via the checklist', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Multi Bind Document')
-      )
-      render(<App />)
-      await upload(makeFile('multi-bind.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const rangeA = makeLinkedRange('multi-a', 'multi range a')
-      const rangeB = makeLinkedRange('multi-b', 'multi range b')
-      const onHighlight = findDocumentReaderProps()?.onHighlight as (
-        range: unknown
-      ) => void
-      act(() => {
-        onHighlight(rangeA)
-        onHighlight(rangeB)
-      })
-
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await act(async () => {
-        await callback(rangeA)
-      })
-      await screen.findByTestId('comment-panel')
-      // 勾选第二个高亮
-      fireEvent.click(screen.getByRole('checkbox', { name: 'multi range b' }))
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'multi-bound comment' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      await waitFor(() => {
-        expect(findDocumentReaderProps()?.comments).toMatchObject([
-          {
-            content: 'multi-bound comment',
-            highlightIds: expect.arrayContaining(['multi-a', 'multi-b'])
-          }
-        ])
-      })
-    })
-
-    it('renders a chip for each bound highlight on a comment', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Chips Document')
-      )
-      render(<App />)
-      await upload(makeFile('chips.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const rangeA = makeLinkedRange('chip-a', 'chip range a')
-      const rangeB = makeLinkedRange('chip-b', 'chip range b')
-      const onHighlight = findDocumentReaderProps()?.onHighlight as (
-        range: unknown
-      ) => void
-      act(() => {
-        onHighlight(rangeA)
-        onHighlight(rangeB)
-      })
-
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await act(async () => {
-        await callback(rangeA)
-      })
-      await screen.findByTestId('comment-panel')
-      fireEvent.click(screen.getByRole('checkbox', { name: 'chip range b' }))
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'chipped comment' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      expect(screen.getByTestId('comment-chip-chip-a')).toHaveTextContent(
-        'chip range a'
-      )
-      expect(screen.getByTestId('comment-chip-chip-b')).toHaveTextContent(
-        'chip range b'
-      )
-    })
-
-    it('calls scrollToRange when a highlight chip is clicked', async () => {
-      vi.mocked(PdfParser.encode).mockResolvedValue(
-        makeRuntimeDocument('Chip Click Document')
-      )
-      render(<App />)
-      await upload(makeFile('chip-click.pdf'))
-      expect(await screen.findByText('Reader Settings')).toBeInTheDocument()
-      const range = makeLinkedRange('chip-click-range', 'chip click text')
-      const onHighlight = findDocumentReaderProps()?.onHighlight as (
-        range: unknown
-      ) => void
-      onHighlight(range)
-
-      const callback = findDocumentReaderProps()?.onCommentHighlight
-      if (!isCommentHighlightCallback(callback)) {
-        throw new Error('Expected onCommentHighlight callback')
-      }
-
-      await callback(range)
-      await screen.findByTestId('comment-panel')
-      fireEvent.change(screen.getByLabelText('评论内容'), {
-        target: { value: 'clickable chip comment' }
-      })
-      fireEvent.click(screen.getByRole('button', { name: '添加评论' }))
-
-      const refObj = findDocumentReaderProps()
-        ?.selectionRef as React.MutableRefObject<{
-        scrollToRange: ReturnType<typeof vi.fn>
-      } | null>
-
-      fireEvent.click(screen.getByTestId('comment-chip-chip-click-range'))
-      expect(refObj.current?.scrollToRange).toHaveBeenCalledWith(
-        'chip-click-range'
-      )
+      expect(saved.comments[0]).not.toHaveProperty('content')
     })
 
     it('writes a new highlight to localStorage when onHighlight is called', async () => {
