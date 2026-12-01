@@ -296,6 +296,51 @@ async function run(browserType, mobile, format, version, attack = false) {
       await sidebar.getByRole('button', { name: '关闭页面浏览' }).click()
       await sidebar.waitFor({ state: 'hidden' })
       assert.equal(await directory.getAttribute('aria-expanded'), 'false')
+
+      const panMode = page.getByTestId('tool-bottom-bar-touch-pan-mode')
+      const readPanModeColors = () =>
+        panMode.evaluate(async (button) => {
+          await Promise.allSettled(
+            button.getAnimations().map((animation) => animation.finished)
+          )
+          const sample = button.appendChild(document.createElement('span'))
+          sample.style.backgroundColor = 'var(--hn-color-accent)'
+          sample.style.color = 'var(--hn-color-on-semantic)'
+          const style = getComputedStyle(button)
+          const theme = getComputedStyle(sample)
+          const colors = {
+            background: style.backgroundColor,
+            foreground: style.color,
+            accent: theme.backgroundColor,
+            onAccent: theme.color
+          }
+          sample.remove()
+          return colors
+        })
+      assert.equal(await panMode.getAttribute('aria-pressed'), 'false')
+      const unpressed = await readPanModeColors()
+      assert.notEqual(unpressed.background, unpressed.accent)
+      await panMode.click()
+      assert.equal(await panMode.getAttribute('aria-pressed'), 'true')
+      const pressed = await readPanModeColors()
+      assert.equal(
+        pressed.background,
+        pressed.accent,
+        'pressed pan mode background'
+      )
+      assert.equal(
+        pressed.foreground,
+        pressed.onAccent,
+        'pressed pan mode foreground'
+      )
+      await panMode.click()
+      await page.mouse.move(0, 0)
+      assert.equal(await panMode.getAttribute('aria-pressed'), 'false')
+      assert.notEqual((await readPanModeColors()).background, pressed.accent)
+      console.log(
+        `PASS ${label}: pan mode unpressed ${unpressed.background}, pressed ${pressed.background} (accent), foreground ${pressed.foreground}`
+      )
+
       if (mobile) {
         const trigger = page.getByRole('button', { name: '工具菜单' })
         const menu = page.getByRole('menu', { name: '选择工具' })

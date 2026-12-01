@@ -24,6 +24,15 @@
     height: 100%;
   }
 
+  &__shared-toolbar button[aria-pressed='true'] {
+    // Keep the selected state above the toolbar's hover and active colors.
+    &,
+    &:is(:hover, :active):enabled {
+      background-color: var(--hn-color-accent);
+      color: var(--hn-color-on-semantic);
+    }
+  }
+
   &__shared-toolbar--pagination[data-toolbar-edge='bottom'] {
     bottom: var(--reader-toolbar-pagination-bottom, 80px) !important;
   }
