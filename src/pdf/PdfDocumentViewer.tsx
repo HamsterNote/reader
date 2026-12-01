@@ -1180,6 +1180,10 @@ export const PdfDocumentViewer = forwardRef<
       callbacksRef.current.onPagesLoaded?.(viewer.pagesCount)
     }
     const handlePagesInit = () => {
+      const atInsetStart =
+        (progressOptions.current.readingInsets?.top ?? 0) > 0 &&
+        viewer.currentPageNumber === 1 &&
+        container.scrollTop === 0
       // pdf.js 默认 currentScaleValue='auto'（自适应宽度），且 setDocument
       // 内部在 pagesinit 之后还会按 _currentScaleValue 重设一次缩放；
       // 必须写 currentScaleValue 才能固定契约默认 scale=1（或受控值）。
@@ -1198,6 +1202,10 @@ export const PdfDocumentViewer = forwardRef<
       setOverlayPages(pages)
       fitCroppedWidth()
       applyPageCrop()
+      // Initial scaling aligns page 1 past the viewer's top padding. Preserve
+      // the document start before progress restoration and later navigation.
+      if (atInsetStart && viewer.currentPageNumber === 1)
+        container.scrollTop = 0
       // 初始适宽/默认比例即 1× 基准（手势倍率以此夹取）。
       baselineScaleRef.current = viewer.currentScale
     }
