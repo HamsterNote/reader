@@ -65,7 +65,10 @@ export function CommentSidebar({
   const matchingComment = useRef<HTMLElement>(null)
   const wasOpen = useRef(false)
   const writing = useRef(false)
+  const submittedHighlightIds = useRef<readonly string[] | undefined>(undefined)
+  const requestedHighlightId = useRef<string | undefined>(undefined)
   const [draft, setDraft] = useState('')
+  const [draftHighlightId, setDraftHighlightId] = useState<string>()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -90,8 +93,12 @@ export function CommentSidebar({
   }, [open, restoreFocus, focusCloseButton])
 
   useLayoutEffect(() => {
-    setEditor(null)
-    setDraft('')
+    requestedHighlightId.current = target?.highlightId
+    if (submittedHighlightIds.current === undefined) {
+      setEditor(null)
+      setDraft('')
+      setDraftHighlightId(target?.highlightId)
+    }
     setConfirmId(null)
     if (target?.focus === 'composer') input.current?.focus()
     if (target?.focus === 'thread') {
@@ -122,8 +129,11 @@ export function CommentSidebar({
   }, [open, onClose, confirmId])
 
   const clearEditor = () => {
+    submittedHighlightIds.current = undefined
     setDraft('')
     setEditor(null)
+    setDraftHighlightId(requestedHighlightId.current)
+    setSaveError(undefined)
   }
 
   const change = async (
@@ -151,19 +161,22 @@ export function CommentSidebar({
 
   const submit = () => {
     const content = draft.trim()
-    if (!content) return
+    if (!content || writing.current) return
     const parent =
       editor && comments.find((comment) => comment.id === editor.comment.id)
     if (editor && !parent) return
     const highlightIds =
-      parent?.highlightIds ?? (target?.highlightId ? [target.highlightId] : [])
+      submittedHighlightIds.current ??
+      parent?.highlightIds ??
+      (draftHighlightId ? [draftHighlightId] : [])
     const updating = editor?.mode === 'update' && parent
     const comment = updating
-      ? { ...parent, content, updatedAt: Date.now() }
+      ? { ...parent, content, highlightIds, updatedAt: Date.now() }
       : createReaderComment({ content, highlightIds, parentId: parent?.id })
     const next = updating
       ? comments.map((item) => (item.id === comment.id ? comment : item))
       : [...comments, comment]
+    submittedHighlightIds.current = highlightIds
     void change(
       next,
       {
@@ -177,6 +190,7 @@ export function CommentSidebar({
   }
 
   const beginEdit = (mode: Editor['mode'], comment: ReaderComment) => {
+    clearEditor()
     setEditor({ mode, comment })
     setDraft(mode === 'update' ? comment.content : '')
     input.current?.focus()
@@ -318,12 +332,12 @@ export function CommentSidebar({
         >
           <label>
             {editor?.mode === 'reply' ? '回复' : composerLabel}
-            {!editor && target?.highlightId && (
+            {!editor && draftHighlightId && (
               <span
                 className='hamster-reader__comment-context'
-                title={highlightText.get(target.highlightId)}
+                title={highlightText.get(draftHighlightId)}
               >
-                {highlightText.get(target.highlightId) || '已绑定高亮'}
+                {highlightText.get(draftHighlightId) || '已绑定高亮'}
               </span>
             )}
             <textarea
@@ -338,7 +352,8 @@ export function CommentSidebar({
             <button type='submit' disabled={pending || !draft.trim()}>
               {editor?.mode === 'update' ? '保存' : '发送'}
             </button>
-            {editor && (
+            {(editor ||
+              (submittedHighlightIds.current !== undefined && saveError)) && (
               <button type='button' disabled={pending} onClick={clearEditor}>
                 取消
               </button>

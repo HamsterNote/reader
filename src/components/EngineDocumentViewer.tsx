@@ -599,6 +599,10 @@ export function EngineDocumentViewer(props: Props) {
   // The file owner also supplies uncontrolled content after a source reset.
   const sharedPresent = sharedHistoryPresent(sharedHistory)
   const ranges = props.ranges ?? sharedPresent?.ranges ?? internalRanges
+  const { onCommentRangesChange } = props
+  useLayoutEffect(() => {
+    onCommentRangesChange?.(ranges)
+  }, [onCommentRangesChange, ranges])
   const rects = props.rects ?? sharedPresent?.rects ?? internalRects
   const selected = controlledSelection(props.selectedRangeId, internalSelected)
   const selectedRect = controlledSelection(props.selectedRectId, internalRectId)

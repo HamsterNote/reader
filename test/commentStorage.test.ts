@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   READER_COMMENT_STORAGE_VERSION,
+  encodeReaderComment,
   createReaderCommentStorage,
   parseComments,
   removeHighlightFromComments,
@@ -150,8 +151,7 @@ describe('demo comment storage', () => {
     expect(parseComments(raw)).toEqual([])
   })
 
-  it('rejects v2 storage containing duplicate comment IDs', () => {
-    // Given: persisted v2 data contains two structurally valid records with one ID.
+  it('migrates duplicate v2 IDs and keeps replies attached to the first occurrence', () => {
     const raw = JSON.stringify({
       version: 2,
       comments: [
@@ -164,11 +164,69 @@ describe('demo comment storage', () => {
       ]
     })
 
-    // When: the localStorage boundary parses the untrusted payload.
-    const result = parseComments(raw)
+    const comments = parseComments(raw)
+    expect(comments).toEqual([
+      baseComment,
+      {
+        ...baseComment,
+        id: 'comment-1-migrated-1',
+        content: 'duplicate record',
+        parentId: baseComment.id
+      }
+    ])
+    expect(parseComments(serializeComments(comments))).toEqual(comments)
+  })
 
-    // Then: the ambiguous payload is rejected before reaching the UI tree builder.
-    expect(result).toEqual([])
+  it('preserves two legacy comments with the same ID through a new write and v3 reload', async () => {
+    let raw = JSON.stringify({
+      'range-a': [
+        { id: 'duplicate', content: 'first comment', createdAt: 1000 }
+      ],
+      'range-b': [
+        { id: 'duplicate', content: 'second comment', createdAt: 2000 }
+      ]
+    })
+    const store = createReaderCommentStorage({
+      read: () => raw,
+      write: (value) => {
+        raw = value
+      }
+    })
+    const legacy = await store.load()
+    expect(legacy).toEqual([
+      expect.objectContaining({
+        id: 'duplicate',
+        content: 'first comment',
+        highlightIds: ['range-a']
+      }),
+      expect.objectContaining({
+        id: 'duplicate-migrated-1',
+        content: 'second comment',
+        highlightIds: ['range-b']
+      })
+    ])
+    await store.save([...legacy, baseComment])
+    expect(JSON.parse(raw)).toMatchObject({
+      version: 3,
+      comments: expect.any(Array)
+    })
+    expect(JSON.parse(raw).comments).toHaveLength(3)
+    expect(await store.load()).toEqual([...legacy, baseComment])
+  })
+
+  it('rejects duplicate IDs when writing or decoding a v3 snapshot', () => {
+    const duplicate = { ...baseComment, content: 'duplicate record' }
+    expect(() => serializeComments([baseComment, duplicate])).toThrow(
+      'duplicate IDs'
+    )
+    const raw = JSON.stringify({
+      version: 3,
+      comments: [
+        encodeReaderComment(baseComment),
+        encodeReaderComment(duplicate)
+      ]
+    })
+    expect(parseComments(raw)).toEqual([])
   })
 
   it('removes a deleted highlight binding and cascades zero-bound comment replies', () => {

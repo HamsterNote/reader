@@ -731,6 +731,8 @@ export type IntermediateDocumentViewerProps = {
   /** 每个 rangeId 对应的评论数量，传入 page-browser 高亮列表展示评论计数徽章。 */
   commentCountByRangeId?: Readonly<Record<string, number>>
   onOpenHighlightComments?: (id: string) => void
+  /** @internal Reports the viewer's canonical highlight ranges to the comment sidebar. */
+  onCommentRangesChange?: (ranges: readonly ReaderSelectionRange[]) => void
   /** 每个 rectId 对应的评论数量，传入 page-browser 高亮列表展示评论计数徽章。 */
   commentCountByRectId?: Readonly<Record<string, number>>
   /** 受控评论数据；Reader 不内部修改，由 onCommentsChange 通知宿主更新。 */
@@ -4524,6 +4526,7 @@ export function IntermediateDocumentViewer({
   onOpenHighlightComments,
   commentCountByRectId,
   comments,
+  onCommentRangesChange,
   bookmarks,
   onToggleBookmark,
   bookmarkedPageNumbers,
@@ -4785,6 +4788,9 @@ export function IntermediateDocumentViewer({
     ).join(',')}`
   )
   const storedRanges = isRangesControlled ? ranges : internalRanges
+  useLayoutEffect(() => {
+    onCommentRangesChange?.(storedRanges)
+  }, [onCommentRangesChange, storedRanges])
   const storedRangesRef = useRef<ReaderSelectionRange[]>(storedRanges)
   storedRangesRef.current = storedRanges
   const effectiveRanges = storedRanges.map((range) => {

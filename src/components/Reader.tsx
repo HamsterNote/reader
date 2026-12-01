@@ -1514,6 +1514,10 @@ export function Reader({
   const commentOrigin = useRef<HTMLElement | null>(null)
   const [commentTarget, setCommentTarget] =
     useState<CommentSidebarTarget | null>(null)
+  const [commentSession, setCommentSession] = useState(0)
+  const [viewerCommentRanges, setViewerCommentRanges] = useState<
+    readonly ReaderSelectionRange[] | undefined
+  >()
   const draftingComment = useRef(false)
   const hasCommentSidebar =
     Boolean(onCommentsChange) || (comments !== undefined && !onCommentHighlight)
@@ -1526,20 +1530,20 @@ export function Reader({
   const commentHighlightText = useMemo(
     () =>
       new Map(
-        (resolvedRanges ?? historyDefaultRanges ?? []).map((range) => [
-          range.id,
-          range.text
-        ])
+        (
+          resolvedRanges ??
+          viewerCommentRanges ??
+          historyDefaultRanges ??
+          []
+        ).map((range) => [range.id, range.text])
       ),
-    [resolvedRanges, historyDefaultRanges]
+    [resolvedRanges, viewerCommentRanges, historyDefaultRanges]
   )
   const closeComments = useCallback(() => setCommentTarget(null), [])
-  useLayoutEffect(closeComments, [
-    closeComments,
-    currentFileKey,
-    document,
-    engineSource
-  ])
+  useLayoutEffect(() => {
+    closeComments()
+    setCommentSession((session) => session + 1)
+  }, [closeComments, currentFileKey, document, engineSource])
 
   const openComments = useCallback((target: CommentSidebarTarget) => {
     const active = readerRootRef.current?.ownerDocument.activeElement
@@ -2488,6 +2492,10 @@ export function Reader({
   const showDocumentContent =
     engineSource !== undefined || document?.title || emptyText
   const onDocumentHighlight = onCommentsChange ? handleHighlight : onHighlight
+  const onCommentRangesChange = whenEnabled(
+    hasCommentSidebar && resolvedRanges === undefined,
+    setViewerCommentRanges
+  )
   const onDefaultCommentSelection = whenEnabled(
     Boolean(onCommentsChange),
     handleCommentSelection
@@ -2558,6 +2566,7 @@ export function Reader({
               hasCommentSidebar,
               openHighlightThread
             )}
+            onCommentRangesChange={onCommentRangesChange}
             bookmarks={whenEnabled(usesPreciseBookmarks, resolvedBookmarks)}
             onToggleBookmark={whenEnabled(
               usesPreciseBookmarks && canTogglePreciseBookmarks,
@@ -2775,6 +2784,7 @@ export function Reader({
               hasCommentSidebar,
               openHighlightThread
             )}
+            onCommentRangesChange={onCommentRangesChange}
             commentCountByRectId={commentCountByRectId}
             comments={comments}
             onCommentsChange={onCommentsChange}
@@ -2911,6 +2921,7 @@ export function Reader({
                         <Icon name='comment' />
                       </button>
                       <CommentSidebar
+                        key={commentSession}
                         id={commentSidebarId}
                         target={commentTarget}
                         comments={comments ?? EMPTY_READER_COMMENTS}

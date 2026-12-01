@@ -557,7 +557,7 @@ Pass asynchronous `read` and `write` functions for IndexedDB or a remote adapter
 
 The built-in adapter serializes `{ version: 3, comments: ReaderCommentDocument[] }`. Every comment document has `id`, `name`, `thumbnail`, `metadata`, and `notes`. The `notes` object has `schemaVersion: 1` and a ProseMirror `doc` with one paragraph per line. The `comment` extension holds `highlightIds`, `parentId`, `createdAt`, and optional `updatedAt` and `author`. Use `encodeReaderComment` / `decodeReaderComment` for per-record storage, `serializeComments` / `parseComments` for the v3 container, and `createReaderComment` to construct a new runtime comment.
 
-The decoder reads v2 snapshots and legacy highlight-to-string or highlight-to-array maps. The next successful save writes v3 under the original key. Malformed entries are skipped, unknown numeric versions return an empty list, and duplicate IDs invalidate a versioned snapshot. The v3 decoder supports plain-text paragraphs.
+The decoder reads v2 snapshots and legacy highlight-to-string or highlight-to-array maps. During migration, repeated comment IDs are reassigned, and existing v2 replies remain attached to the first comment with the original ID. The next successful save writes v3 under the original key. Malformed entries are skipped and unsupported numeric versions return an empty list. The v3 format requires unique IDs and supports plain-text paragraphs.
 
 ### Helpers
 

@@ -128,6 +128,8 @@ export function parseComments(raw: string | null): ReaderComment[] {
 }
 
 export function serializeComments(comments: readonly ReaderComment[]): string {
+  if (hasDuplicateCommentIds(comments))
+    throw new Error('Cannot save a comment snapshot with duplicate IDs')
   return JSON.stringify({
     version: READER_COMMENT_STORAGE_VERSION,
     comments: comments.map(encodeReaderComment)
@@ -168,11 +170,45 @@ function parseCommentStorage(value: unknown): ReaderComment[] {
   if (!isPlainRecord(value)) return []
 
   if (value.version === READER_COMMENT_STORAGE_VERSION)
-    return parseStoredComments(value.comments, decodeReaderComment)
+    return parseCurrentComments(value.comments)
   if (value.version === 2)
-    return parseStoredComments(value.comments, parseReaderComment)
+    return migrateDuplicateCommentIds(
+      parseStoredComments(value.comments, parseReaderComment)
+    )
   if (typeof value.version === 'number') return []
-  return parseLegacyCommentRecord(value)
+  return migrateDuplicateCommentIds(parseLegacyCommentRecord(value))
+}
+
+function parseCurrentComments(comments: unknown): ReaderComment[] {
+  const parsed = parseStoredComments(comments, decodeReaderComment)
+  return hasDuplicateCommentIds(parsed) ? [] : parsed
+}
+
+function hasDuplicateCommentIds(comments: readonly ReaderComment[]): boolean {
+  return new Set(comments.map((comment) => comment.id)).size !== comments.length
+}
+
+function migrateDuplicateCommentIds(
+  comments: ReaderComment[]
+): ReaderComment[] {
+  // Reserve original IDs first. V2 parent references continue to point to the
+  // first record that used the original ID.
+  const reserved = new Set(comments.map((comment) => comment.id))
+  const seen = new Set<string>()
+  let suffix = 0
+  return comments.map((comment) => {
+    if (!seen.has(comment.id)) {
+      seen.add(comment.id)
+      return comment
+    }
+
+    let id: string
+    do {
+      id = `${comment.id}-migrated-${++suffix}`
+    } while (reserved.has(id))
+    reserved.add(id)
+    return { ...comment, id }
+  })
 }
 
 function parseStoredComments(
@@ -181,18 +217,10 @@ function parseStoredComments(
 ): ReaderComment[] {
   if (!Array.isArray(comments)) return []
 
-  const parsedComments = comments.flatMap((comment) => {
+  return comments.flatMap((comment) => {
     const parsedComment = parse(comment)
     return parsedComment === null ? [] : [parsedComment]
   })
-  const commentIds = new Set<string>()
-
-  for (const comment of parsedComments) {
-    if (commentIds.has(comment.id)) return []
-    commentIds.add(comment.id)
-  }
-
-  return parsedComments
 }
 
 function parseLegacyCommentRecord(

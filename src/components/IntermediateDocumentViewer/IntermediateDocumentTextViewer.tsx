@@ -1061,6 +1061,8 @@ export type IntermediateDocumentTextViewerProps = {
   /** 每个文本高亮对应的评论数量。 */
   commentCountByRangeId?: Readonly<Record<string, number>>
   onOpenHighlightComments?: (id: string) => void
+  /** @internal Reports the viewer's canonical highlight ranges to the comment sidebar. */
+  onCommentRangesChange?: (ranges: readonly ReaderSelectionRange[]) => void
   /** container 顶部文字对应的精确书签。 */
   bookmarks?: readonly ReaderBookmark[]
   /** 添加或删除指定文字锚点书签。 */
@@ -1277,6 +1279,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     themeColor,
     commentCountByRangeId,
     onOpenHighlightComments,
+    onCommentRangesChange,
     bookmarks,
     onToggleBookmark,
     bookmarkedPageNumbers,
@@ -2027,6 +2030,9 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     ','
   )}:${visiblePageNumbers.join(',')}`
   const storedRanges = isRangesControlled ? ranges : internalRanges
+  useEffect(() => {
+    onCommentRangesChange?.(storedRanges)
+  }, [onCommentRangesChange, storedRanges])
   const storedRangesRef = useRef<ReaderSelectionRange[]>(storedRanges)
   storedRangesRef.current = storedRanges
   const derivedRanges = useDerivedTextSelectionRanges({

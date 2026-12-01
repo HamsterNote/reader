@@ -7,7 +7,10 @@ import {
 } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { CommentSidebar } from '../src/components/Reader/CommentSidebar'
+import {
+  CommentSidebar,
+  type CommentSidebarTarget
+} from '../src/components/Reader/CommentSidebar'
 import type {
   ReaderComment,
   ReaderCommentsChangeHandler
@@ -34,24 +37,83 @@ function Fixture({
   onJump: (id: string) => void
 }) {
   const [comments, setComments] = useState<readonly ReaderComment[]>([initial])
+  const [sidebarTarget, setSidebarTarget] =
+    useState<CommentSidebarTarget | null>(target)
   return (
-    <CommentSidebar
-      id='comments'
-      target={target}
-      comments={comments}
-      highlightText={highlights}
-      onChange={async (next, detail) => {
-        await save(next, detail)
-        setComments(next)
-      }}
-      onClose={() => undefined}
-      onJump={onJump}
-      restoreFocus={() => undefined}
-    />
+    <>
+      <button
+        type='button'
+        onClick={() => setSidebarTarget({ focus: 'close' })}
+      >
+        打开评论
+      </button>
+      <CommentSidebar
+        id='comments'
+        target={sidebarTarget}
+        comments={comments}
+        highlightText={highlights}
+        onChange={async (next, detail) => {
+          await save(next, detail)
+          setComments(next)
+        }}
+        onClose={() => setSidebarTarget(null)}
+        onJump={onJump}
+        restoreFocus={() => undefined}
+      />
+    </>
   )
 }
 
 describe('CommentSidebar', () => {
+  it('reopens a pending draft and retries with its original highlight after a delayed rejection', async () => {
+    let rejectSave!: (error: Error) => void
+    const pendingSave = new Promise<void>((_resolve, reject) => {
+      rejectSave = reject
+    })
+    const save = vi
+      .fn<ReaderCommentsChangeHandler>()
+      .mockReturnValueOnce(pendingSave)
+      .mockResolvedValueOnce(undefined)
+    render(<Fixture save={save} onJump={vi.fn()} />)
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'retain this draft' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(save).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '关闭评论' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '打开评论' }))
+    expect(screen.getByRole('textbox')).toHaveValue('retain this draft')
+    expect(screen.getByRole('textbox')).toBeDisabled()
+    // Reject while the sidebar is closed as well, so the next open has to
+    // recover the draft and its binding without a highlight in the open target.
+    fireEvent.click(screen.getByRole('button', { name: '关闭评论' }))
+    rejectSave(new Error('offline'))
+    fireEvent.click(screen.getByRole('button', { name: '打开评论' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline')
+    expect(screen.getByRole('textbox')).toHaveValue('retain this draft')
+    expect(
+      screen.getByText('First highlight', { selector: 'label span' })
+    ).toBeVisible()
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(
+      await screen.findByText('retain this draft', { selector: 'p' })
+    ).toBeVisible()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenLastCalledWith(
+      [
+        initial,
+        expect.objectContaining({
+          content: 'retain this draft',
+          highlightIds: ['range-a']
+        })
+      ],
+      expect.objectContaining({ source: 'add', highlightIds: ['range-a'] })
+    )
+    expect(screen.getByRole('textbox')).toHaveValue('')
+  })
+
   it('renders plain text and routes each highlight chip to its own ID', () => {
     const jump = vi.fn()
     render(<Fixture save={vi.fn()} onJump={jump} />)
