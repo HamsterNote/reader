@@ -75,7 +75,7 @@
     ]
   },
   "dependencies": {
-    "@hamster-note/components": "0.2.1-beta.3",
+    "@hamster-note/components": "file:vendor/hamster-note-components-0.4.0-beta.0.tgz",
     "@hamster-note/docx-parser": "^0.1.0",
     "@hamster-note/epub-parser": "0.3.0-beta.2",
     "@hamster-note/image-parser": "^0.3.0",

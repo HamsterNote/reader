@@ -145,15 +145,17 @@ export function DefaultBottomBar(props: DefaultBottomBarProps) {
           layout={props.layout}
         />
       )}
-      <button
+      <Button
         type='button'
+        size='small'
+        variant='ghost'
         aria-label='目录'
         aria-expanded={props.outlineOpen}
         onClick={props.onOutlineToggle}
         disabled={!props.onOutlineToggle}
       >
         <Icon name='menu' />
-      </button>
+      </Button>
       <PopoverSeparator />
       {props.layoutZoom !== undefined && (
         <>

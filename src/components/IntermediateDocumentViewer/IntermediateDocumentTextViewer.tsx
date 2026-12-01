@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import type { ReaderHighlightDragHandoff } from '../../types/highlightDrag'
 import { PdfTextSelectionControls } from '../../pdf/PdfTextSelectionControls'
 import { createPdfOutlineSessionState, PdfOutline } from '../../pdf/PdfOutline'
@@ -1010,9 +1011,13 @@ function PdfTextOutlinePanel({
     return (
       <div role='alert'>
         <p>目录加载失败，请重试。</p>
-        <button type='button' onClick={() => setAttempt((value) => value + 1)}>
+        <Button
+          size='small'
+          type='button'
+          onClick={() => setAttempt((value) => value + 1)}
+        >
           重试
-        </button>
+        </Button>
       </div>
     )
   }
@@ -3705,14 +3710,15 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     selectedHighlight && onCommentHighlight ? (
       <div className='hamster-reader__highlight-popover'>
         {resolvedHighlightPopover}
-        <button
+        <Button
+          size='small'
           type='button'
           className='hamster-reader__highlight-comment-button'
           disabled={commentingRangeId !== null}
           onClick={handleCommentHighlight}
         >
           评论
-        </button>
+        </Button>
       </div>
     ) : (
       resolvedHighlightPopover
@@ -4157,9 +4163,13 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
                     >
                       第 {pageNumber} 页没有可提取的文字
                       {props.onRequestLayout && (
-                        <button type='button' onClick={props.onRequestLayout}>
+                        <Button
+                          size='small'
+                          type='button'
+                          onClick={props.onRequestLayout}
+                        >
                           返回 Layout
-                        </button>
+                        </Button>
                       )}
                     </div>
                   ) : null}

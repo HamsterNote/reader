@@ -1,4 +1,4 @@
-import { Button, Popover } from '@hamster-note/components'
+import { Button, Icon, Popover } from '@hamster-note/components'
 import {
   useEffect,
   useRef,
@@ -188,7 +188,7 @@ export function ViewportPaginationControls({
           onPointerCancel={dropGesture}
           onClick={(event) => onClick(event, 'previous')}
         >
-          ←
+          <Icon name='arrow-left' />
         </Button>
         <Button
           type='button'
@@ -200,7 +200,7 @@ export function ViewportPaginationControls({
           onPointerCancel={dropGesture}
           onClick={(event) => onClick(event, 'next')}
         >
-          →
+          <Icon name='arrow-right' />
         </Button>
       </Popover>
     </div>

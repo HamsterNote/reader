@@ -1,4 +1,4 @@
-import { confirm } from '@hamster-note/components'
+import { Button, Icon, confirm } from '@hamster-note/components'
 import type { EditorDocument } from '@hamster-note/painting/core'
 import { scrollIntoViewIfAttached } from '../scrollIntoViewIfAttached'
 import type { CSSProperties, KeyboardEvent, RefObject, ReactNode } from 'react'
@@ -22,26 +22,6 @@ type PageBrowserTab = 'pages' | 'outline' | 'highlights' | 'bookmarks'
 
 type HighlightItemStyle = CSSProperties & {
   readonly '--hamster-reader-highlight-color': string
-}
-
-function TrashIcon() {
-  return (
-    <svg
-      viewBox='0 0 24 24'
-      fill='none'
-      stroke='currentColor'
-      strokeWidth='2'
-      strokeLinecap='round'
-      strokeLinejoin='round'
-      aria-hidden='true'
-      focusable='false'
-    >
-      <polyline points='3 6 5 6 21 6' />
-      <path d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' />
-      <line x1='10' y1='11' x2='10' y2='17' />
-      <line x1='14' y1='11' x2='14' y2='17' />
-    </svg>
-  )
 }
 
 type PageSize = { readonly width: number; readonly height: number }
@@ -107,24 +87,6 @@ type PageBrowserProps = {
   readonly onTogglePageBookmark?: (pageNumber: number) => void
   /** 侧栏被手势关闭时通知受控宿主同步开关状态。 */
   readonly onClose?: () => void
-}
-
-/** 聊天气泡 SVG 图标，用于评论计数徽章 */
-function CommentBubbleIcon() {
-  return (
-    <svg
-      viewBox='0 0 24 24'
-      fill='none'
-      stroke='currentColor'
-      strokeWidth='2'
-      strokeLinecap='round'
-      strokeLinejoin='round'
-      aria-hidden='true'
-      focusable='false'
-    >
-      <path d='M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' />
-    </svg>
-  )
 }
 
 type RectPreviewGeometry = {
@@ -334,9 +296,9 @@ function PageBrowserPagesPanel({
                 </span>
               </button>
               {previewErrors?.has(pageNumber) && (
-                <button type='button' onClick={onRetryPreview}>
+                <Button size='small' onClick={onRetryPreview}>
                   第 {pageNumber} 页预览失败，重试
-                </button>
+                </Button>
               )}
               <PageBookmarkButton
                 pageNumber={pageNumber}
@@ -488,7 +450,6 @@ export function PageBrowser({
   })()
 
   const navRef = useRef<HTMLElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
   const pagesScrollRootRef = useRef<HTMLDivElement>(null)
@@ -536,7 +497,11 @@ export function PageBrowser({
         !navRef.current?.contains(activeElement)
           ? activeElement
           : null
-      closeButtonRef.current?.focus()
+      navRef.current
+        ?.querySelector<HTMLButtonElement>(
+          '.hamster-reader__page-browser-close'
+        )
+        ?.focus()
       return
     }
     if (!effectiveOpen && wasOpen) {
@@ -721,16 +686,17 @@ export function PageBrowser({
     >
       <div className='hamster-reader__page-browser-toolbar'>
         <span className='hamster-reader__page-browser-title'>页面浏览</span>
-        <button
-          ref={closeButtonRef}
+        <Button
           type='button'
+          size='small'
+          variant='ghost'
           className='hamster-reader__page-browser-close'
           aria-label='关闭页面浏览'
           tabIndex={effectiveOpen ? 0 : -1}
           onClick={handleDismiss}
         >
-          <span aria-hidden='true'>×</span>
-        </button>
+          <Icon name='close' />
+        </Button>
       </div>
       <PageBrowserTabs
         activeTab={activeTab}
@@ -815,8 +781,10 @@ export function PageBrowser({
                     className={itemClassName}
                     style={itemStyle}
                   >
-                    <button
+                    <Button
                       type='button'
+                      variant='ghost'
+                      size='small'
                       className='hamster-reader__highlight-content'
                       aria-label={`跳转到高亮：${range.text || '(空选区)'}`}
                       aria-current={isSelected ? 'true' : undefined}
@@ -834,24 +802,27 @@ export function PageBrowser({
                           role='img'
                           aria-label={`${commentCount} 条评论`}
                         >
-                          <CommentBubbleIcon />
+                          <Icon name='comment' />
                           <span className='hamster-reader__highlight-comment-count'>
                             {commentCount}
                           </span>
                         </span>
                       )}
-                    </button>
+                    </Button>
                     {onDeleteRange && (
-                      <button
+                      <Button
                         type='button'
+                        variant='danger'
+                        size='small'
+                        ghost
                         className='hamster-reader__highlight-delete'
                         aria-label={`删除高亮：${range.text || '(空选区)'}`}
                         tabIndex={effectiveOpen ? 0 : -1}
                         data-testid={`page-browser-delete-highlight-${range.id}`}
                         onClick={() => void handleDeleteRange(range)}
                       >
-                        <TrashIcon />
-                      </button>
+                        <Icon name='delete' />
+                      </Button>
                     )}
                   </div>
                 )
@@ -902,8 +873,10 @@ export function PageBrowser({
                     className={itemClassName}
                     style={itemStyle}
                   >
-                    <button
+                    <Button
                       type='button'
+                      variant='ghost'
+                      size='small'
                       className='hamster-reader__highlight-content'
                       aria-label={ariaLabel}
                       aria-current={isSelected ? 'true' : undefined}
@@ -950,24 +923,27 @@ export function PageBrowser({
                           role='img'
                           aria-label={`${commentCount} 条评论`}
                         >
-                          <CommentBubbleIcon />
+                          <Icon name='comment' />
                           <span className='hamster-reader__highlight-comment-count'>
                             {commentCount}
                           </span>
                         </span>
                       )}
-                    </button>
+                    </Button>
                     {onDeleteRect && (
-                      <button
+                      <Button
                         type='button'
+                        variant='danger'
+                        size='small'
+                        ghost
                         className='hamster-reader__highlight-delete'
                         aria-label={`删除矩形选区：第${pageNumber ?? ''}页`}
                         tabIndex={effectiveOpen ? 0 : -1}
                         data-testid={`page-browser-delete-rect-${rect.id}`}
                         onClick={() => void handleDeleteRect(rect)}
                       >
-                        <TrashIcon />
-                      </button>
+                        <Icon name='delete' />
+                      </Button>
                     )}
                   </div>
                 )

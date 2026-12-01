@@ -63,7 +63,7 @@
   right: 16px;
   z-index: 5;
   padding: 8px 12px;
-  background: #fff;
+  background: var(--hn-color-surface);
   color: #7d2222;
   border: 1px solid #d8a4a4;
   font-size: 13px;
@@ -94,10 +94,6 @@
   button {
     min-width: 44px;
     min-height: 44px;
-    &:focus-visible {
-      outline: 2px solid #1677cf;
-      outline-offset: 2px;
-    }
   }
 }
 // Only the PDF Text branch uses CSS columns. The selection container remains a
@@ -131,7 +127,7 @@
 }
 .hamster-reader__pdf-text-empty {
   padding: 16px;
-  color: #6b7280;
+  color: var(--hn-color-text-muted);
   button {
     display: block;
     margin-top: 12px;

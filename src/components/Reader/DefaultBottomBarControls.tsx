@@ -3,7 +3,8 @@ import {
   Icon,
   type IconName,
   Popover,
-  PopoverSeparator
+  PopoverSeparator,
+  TextField
 } from '@hamster-note/components'
 import type {
   LayeredEditorTool,
@@ -173,10 +174,10 @@ export function DrawingBottomBarControls(props: DrawingBottomBarControlsProps) {
         onHighlightColorChange={undefined}
       />
       <PopoverSeparator />
-      <label className='hamster-reader__drawing-stroke-width'>
-        笔宽
-        <input
+      <div className='hamster-reader__drawing-stroke-width'>
+        <TextField
           type='number'
+          label='笔宽'
           aria-label='绘图笔宽'
           min={0.5}
           max={200}
@@ -187,7 +188,7 @@ export function DrawingBottomBarControls(props: DrawingBottomBarControlsProps) {
               : props.paintingSettings.settings.shape.width
           }
           onChange={(event) => {
-            const width = event.target.valueAsNumber
+            const width = event.currentTarget.valueAsNumber
             if (!Number.isFinite(width) || width <= 0) return
             props.onPaintingSettingsChange({
               ...props.paintingSettings,
@@ -201,7 +202,7 @@ export function DrawingBottomBarControls(props: DrawingBottomBarControlsProps) {
             })
           }}
         />
-      </label>
+      </div>
     </Popover>
   )
 }
@@ -225,9 +226,11 @@ export function BottomBarColorControls(props: BottomBarColorControlsProps) {
         : props.drawingStrokeColor === color
 
     return (
-      <button
+      <Button
         key={name}
         type='button'
+        size='small'
+        variant='ghost'
         className='hamster-reader__bottom-bar-color'
         aria-label={props.colorAriaLabel?.(name) ?? `${name}工具颜色`}
         aria-pressed={isSelected}
@@ -248,7 +251,9 @@ export function BottomBarColorControls(props: BottomBarColorControlsProps) {
           backgroundColor: color,
           borderColor: isSelected ? 'currentColor' : 'transparent'
         }}
-      />
+      >
+        {null}
+      </Button>
     )
   })
 }

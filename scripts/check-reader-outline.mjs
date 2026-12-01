@@ -269,7 +269,16 @@ async function checkPdfEmbeddedOutline(context) {
     async run(page) {
       await openPageBrowser(page)
       await assertDefaultTab(page, '页面')
-      await page.getByRole('tab', { name: '目录', exact: true }).click()
+      await page.getByTestId('page-browser-page-3').click()
+      await waitForPdfPage(page, 3, 'Named destination page marker')
+      const pagesTab = page.getByRole('tab', { name: '页面', exact: true })
+      await pagesTab.press('ArrowRight')
+      await assertDefaultTab(page, '目录')
+      assert(
+        await page
+          .getByRole('tab', { name: '目录', exact: true })
+          .evaluate((tab) => tab === document.activeElement)
+      )
       const named = page.getByRole('button', {
         name: 'Named Chapter Three',
         exact: true
