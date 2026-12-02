@@ -972,7 +972,8 @@ describe('PdfDocumentViewer 接线', () => {
         // The mock's first page starts at scrollTop=0 and is boundary-clamped.
         position: {
           pageNumber,
-          verticalPercentage: pageNumber === 1 ? (44 / 300) * 100 : 0
+          verticalPercentage: pageNumber === 1 ? (44 / 300) * 100 : 0,
+          pdfZoom: { scale: 1, baseline: 1 }
         }
       })
     }
@@ -1010,7 +1011,11 @@ describe('PdfDocumentViewer 接线', () => {
       act(() => ref.current!.scrollToPage(2))
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 2, verticalPercentage: 0 }
+        position: {
+          pageNumber: 2,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
       // PDF.js may shift already-aligned page boxes after rendering.
       const rect = page.getBoundingClientRect.bind(page)
@@ -1026,7 +1031,11 @@ describe('PdfDocumentViewer 接线', () => {
       expect(page.getBoundingClientRect().top).toBe(44)
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 2, verticalPercentage: 0 }
+        position: {
+          pageNumber: 2,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
     } finally {
       vi.useRealTimers()
@@ -1062,7 +1071,11 @@ describe('PdfDocumentViewer 接线', () => {
       ).toBe(false)
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 1, verticalPercentage: 0 }
+        position: {
+          pageNumber: 1,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
     } finally {
       vi.useRealTimers()
@@ -1394,7 +1407,11 @@ describe('PdfDocumentViewer 接线', () => {
       new DOMRect(0, 100, 400, 300)
     expect(ref.current!.captureReadingPosition()).toEqual({
       status: 'ready',
-      position: { pageNumber: 2, verticalPercentage: 0 }
+      position: {
+        pageNumber: 2,
+        verticalPercentage: 0,
+        pdfZoom: { scale: 1, baseline: 1 }
+      }
     })
     view.rerender(
       <PdfDocumentViewer
@@ -1447,7 +1464,11 @@ describe('PdfDocumentViewer 接线', () => {
       container.scrollTop = percentage * 10 - 80
       expect(ref.current!.captureReadingPosition()).toEqual({
         status: 'ready',
-        position: { pageNumber: 1, verticalPercentage: percentage }
+        position: {
+          pageNumber: 1,
+          verticalPercentage: percentage,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
       expect(ref.current!.captureModeSwitchPosition!()).toEqual({
         status: 'pending'
@@ -1457,7 +1478,11 @@ describe('PdfDocumentViewer 接线', () => {
     await act(async () => {})
     expect(ref.current!.captureReadingPosition()).toEqual({
       status: 'ready',
-      position: { pageNumber: 1, verticalPercentage: 65 }
+      position: {
+        pageNumber: 1,
+        verticalPercentage: 65,
+        pdfZoom: { scale: 1, baseline: 1 }
+      }
     })
     container.getBoundingClientRect = () => new DOMRect(0, 0, 0, 300)
     expect(ref.current!.captureReadingPosition()).toEqual({ status: 'pending' })

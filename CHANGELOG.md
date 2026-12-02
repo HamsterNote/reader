@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PDF Layout
+
+- 首次打开 PDF 使用 100% 与适配宽度倍率中的较小者。稳定倍率随该文件的阅读进度保存，重开或切回时恢复。
+
 ### Breaking Changes
 
 - Comment storage now writes v3 snapshots with one HNN envelope per comment and plain-text ProseMirror paragraphs under `notes`. The reader can load v2 snapshots and legacy Demo comment maps.

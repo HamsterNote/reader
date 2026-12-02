@@ -2,7 +2,13 @@ import { Button } from '@hamster-note/components'
 import { isPdfLayoutReady, observePdfLayout } from './pdfLayoutReady'
 import { pdfHighlightFill } from './pdfSelectionPaint'
 import { usePdfTouchSelection, pdfCaretAtPoint } from './pdfTouchSelection'
-import { normalizeBookmark, type ReadingPosition } from '../readingProgress'
+import {
+  normalizeBookmark,
+  normalizePdfLayoutZoom,
+  type ReadingPosition
+} from '../readingProgress'
+import type { ReaderPdfLayoutZoom } from '../types/readerData'
+import { resolvePdfInitialZoom } from './pdfLayoutZoom'
 import {
   intersects,
   pagePercentage,
@@ -149,6 +155,8 @@ export type PdfDocumentViewerProps = PdfOcrOptions & {
   readonly scaleRevision?: number
   readonly defaultScale?: number
   readonly fitWidth?: boolean
+  /** Saved PDF Layout zoom, consumed once per document before position restoration. */
+  readonly restoredZoom?: ReaderPdfLayoutZoom
   readonly onScaleChange?: (scale: number) => void
   readonly currentPageNumber?: number
   readonly onPageChange?: (pageNumber: number) => void
@@ -357,7 +365,7 @@ export const PdfDocumentViewer = forwardRef<
     documentOptions,
     className,
     scale,
-    defaultScale = 1,
+    defaultScale,
     fitWidth = false,
     onScaleChange,
     currentPageNumber,
@@ -406,11 +414,11 @@ export const PdfDocumentViewer = forwardRef<
   const documentRef = useRef<PDFDocumentProxy | null>(null)
   const pinchZoomRef = useRef<PdfPinchZoomController | null>(null)
   // 1× 基准比例：文档/视口/裁切下的常规比例，或宿主显式缩放值。
-  const baselineScaleRef = useRef(scale ?? defaultScale)
+  const baselineScaleRef = useRef(scale ?? defaultScale ?? 1)
   const documentWidthAtUnitScale = useRef(0)
   // 宿主回传可能跨手势到达；只匹配当前文档近期发出的倍率。
   const scaleEchoes = useRef<{ scale: number; expiresAt: number }[]>([])
-  const pendingScale = useRef<number | undefined>(undefined)
+  const pendingScale = useRef<number | 'fit-width' | undefined>(undefined)
   const scaleRevision = useRef(props.scaleRevision)
   // 手势（含回弹）进行中：阅读进度停稳门控据此暂停采样。
   const gestureActiveRef = useRef(false)
@@ -523,18 +531,15 @@ export const PdfDocumentViewer = forwardRef<
     onPagesLoaded,
     onTextLayerReady
   }
-  // pagesinit 时的初始缩放：受控 scale 优先于 defaultScale。
-  const initialScaleRef = useRef(scale ?? defaultScale)
-  initialScaleRef.current = scale ?? defaultScale
-  const fitWidthRef = useRef(fitWidth)
-  fitWidthRef.current = fitWidth
+  const initializedSource = useRef<typeof source>(null)
+  const widthScaleMode = useRef<'fit' | 'default' | undefined>(undefined)
   const effectiveEdgeCrop = edgeCropEditing ? undefined : edgeCrop
   const cropOptionsRef = useRef(effectiveEdgeCrop)
   cropOptionsRef.current = effectiveEdgeCrop
-  const fitCroppedWidth = useCallback(() => {
+  const measureFitScale = useCallback(() => {
     const viewer = viewerRef.current
     const container = containerRef.current
-    if (!viewer || !container || !fitWidthRef.current) return
+    if (!viewer || !container?.clientWidth) return undefined
     const pageNumber = viewer.currentPageNumber
     const pageView = viewer.getPageView(pageNumber - 1)
     if (!pageView) return
@@ -544,10 +549,20 @@ export const PdfDocumentViewer = forwardRef<
       resolvePageEdgeCrop(cropOptionsRef.current, pageNumber)
     )
     // PDFViewer's page-width preset always measures the original full viewport.
-    const nextScale = (container.clientWidth / crop.width) * viewer.currentScale
-    if (nextScale > 0 && Math.abs(viewer.currentScale - nextScale) > 0.001)
-      viewer.currentScaleValue = String(nextScale)
+    return crop.width > 0
+      ? (container.clientWidth / crop.width) * viewer.currentScale
+      : undefined
   }, [])
+  const updateWidthScale = useCallback(() => {
+    const viewer = viewerRef.current
+    const mode = widthScaleMode.current
+    if (!viewer || !mode || gestureActiveRef.current) return
+    const fitScale = measureFitScale()
+    if (fitScale === undefined) return
+    const nextScale = mode === 'fit' ? fitScale : Math.min(1, fitScale)
+    if (Math.abs(viewer.currentScale - nextScale) > 0.001)
+      viewer.currentScaleValue = String(nextScale)
+  }, [measureFitScale])
 
   const applyPageCrop = useCallback(() => {
     const viewer = viewerRef.current
@@ -1101,7 +1116,10 @@ export const PdfDocumentViewer = forwardRef<
               if (!activeNow) {
                 const next = pendingScale.current
                 pendingScale.current = undefined
-                if (next !== undefined) applyControlledScale(next)
+                if (next === 'fit-width') {
+                  widthScaleMode.current = 'fit'
+                  updateWidthScale()
+                } else if (next !== undefined) applyControlledScale(next)
                 gestureProgress.current = {}
                 // 用户已交互：恢复态不再挡住这次稳定上报。
                 restoredPosition.current = null
@@ -1180,13 +1198,16 @@ export const PdfDocumentViewer = forwardRef<
       // （含排版恢复后的适宽重算，否则夹取上限会落在旧比例上）。
       const pinching = pinchZoomRef.current?.isActive() ?? false
       if (!pinching) baselineScaleRef.current = event.scale
-      else if (callbacksRef.current.onScaleChange) {
-        const history = scaleEchoes.current
-        if (history.length === SCALE_ECHO_CAPACITY) history.shift()
-        history.push({
-          scale: event.scale,
-          expiresAt: performance.now() + SCALE_ECHO_TTL_MS
-        })
+      else {
+        widthScaleMode.current = undefined
+        if (callbacksRef.current.onScaleChange) {
+          const history = scaleEchoes.current
+          if (history.length === SCALE_ECHO_CAPACITY) history.shift()
+          history.push({
+            scale: event.scale,
+            expiresAt: performance.now() + SCALE_ECHO_TTL_MS
+          })
+        }
       }
       const stable = lastStablePosition.current
       if (!pinching && !isRestoringLayout() && stable)
@@ -1203,12 +1224,17 @@ export const PdfDocumentViewer = forwardRef<
         (progressOptions.current.readingInsets?.top ?? 0) > 0 &&
         viewer.currentPageNumber === 1 &&
         container.scrollTop === 0
-      // pdf.js 默认 currentScaleValue='auto'（自适应宽度），且 setDocument
-      // 内部在 pagesinit 之后还会按 _currentScaleValue 重设一次缩放；
-      // 必须写 currentScaleValue 才能固定契约默认 scale=1（或受控值）。
-      viewer.currentScaleValue = fitWidthRef.current
-        ? 'page-width'
-        : String(initialScaleRef.current)
+      const options = progressOptions.current
+      initializedSource.current = options.source
+      const zoom = resolvePdfInitialZoom(measureFitScale(), options)
+      const usesDefaultWidth =
+        options.scale === undefined &&
+        options.defaultScale === undefined &&
+        !normalizePdfLayoutZoom(options.restoredZoom)
+      widthScaleMode.current = usesDefaultWidth ? 'default' : undefined
+      if (options.fitWidth) widthScaleMode.current = 'fit'
+      // Set a numeric preset so PDF.js doesn't run its own auto-fit after pagesinit.
+      viewer.currentScaleValue = String(zoom.scale)
       const pages = Array.from(
         { length: viewer.pagesCount },
         (_, index) => index + 1
@@ -1219,14 +1245,14 @@ export const PdfDocumentViewer = forwardRef<
         navigation.hiddenPages
       )
       setOverlayPages(pages)
-      fitCroppedWidth()
       applyPageCrop()
       // Initial scaling aligns page 1 past the viewer's top padding. Preserve
       // the document start before progress restoration and later navigation.
       if (atInsetStart && viewer.currentPageNumber === 1)
         container.scrollTop = 0
       // 初始适宽/默认比例即 1× 基准（手势倍率以此夹取）。
-      baselineScaleRef.current = viewer.currentScale
+      baselineScaleRef.current = zoom.baseline
+      pinchZoomRef.current?.syncTouchAction()
     }
     const handlePageRendered = (event: { pageNumber: number }) => {
       if (!visiblePagesRef.current.includes(event.pageNumber)) return
@@ -1268,7 +1294,7 @@ export const PdfDocumentViewer = forwardRef<
       bumpGeometry()
     }
     const resize = new ResizeObserver(() => {
-      if (viewer.pagesCount) fitCroppedWidth()
+      if (viewer.pagesCount) updateWidthScale()
       applyPageCrop()
       viewer.update()
     })
@@ -1305,13 +1331,37 @@ export const PdfDocumentViewer = forwardRef<
     }
   }, [])
 
+  const fitCommand = useRef({ fitWidth, revision: props.scaleRevision })
   useLayoutEffect(() => {
+    const previous = fitCommand.current
+    fitCommand.current = { fitWidth, revision: props.scaleRevision }
+    if (
+      previous.fitWidth === fitWidth &&
+      previous.revision === props.scaleRevision
+    )
+      return
+    if (!fitWidth || !source || initializedSource.current !== source) return
+    if (gestureActiveRef.current) {
+      pendingScale.current = 'fit-width'
+      return
+    }
     if (!isRestoringLayout()) cancelLayoutRestore()
-  }, [fitWidth, cancelLayoutRestore, isRestoringLayout])
+    widthScaleMode.current = 'fit'
+    updateWidthScale()
+    restoredPosition.current = null
+    flushProgressRef.current?.()
+  }, [
+    fitWidth,
+    props.scaleRevision,
+    source,
+    updateWidthScale,
+    cancelLayoutRestore,
+    isRestoringLayout
+  ])
 
   useLayoutEffect(() => {
-    if (viewerRef.current?.pagesCount) fitCroppedWidth()
-  }, [fitWidth, effectiveEdgeCrop, fitCroppedWidth])
+    if (viewerRef.current?.pagesCount) updateWidthScale()
+  }, [effectiveEdgeCrop, updateWidthScale])
 
   // 触摸未结束时切工具：结束手势并恢复触摸策略。
   useEffect(() => {
@@ -1327,10 +1377,12 @@ export const PdfDocumentViewer = forwardRef<
     lastStablePosition.current = null
     restoredTextPosition.current = null
     pendingScale.current = undefined
+    initializedSource.current = null
+    widthScaleMode.current = undefined
     pinchZoomRef.current?.reset()
     gestureProgress.current = null
     scaleEchoes.current.length = 0
-    baselineScaleRef.current = scale ?? defaultScale
+    baselineScaleRef.current = scale ?? defaultScale ?? 1
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation cancelled', 'AbortError')
     )
@@ -1431,6 +1483,7 @@ export const PdfDocumentViewer = forwardRef<
   function applyControlledScale(next: number) {
     const viewer = viewerRef.current
     if (!viewer) return
+    widthScaleMode.current = undefined
     baselineScaleRef.current = next
     if (!isRestoringLayout()) cancelLayoutRestore()
     if (Math.abs(viewer.currentScale - next) > 0.001) viewer.currentScale = next
@@ -1443,7 +1496,7 @@ export const PdfDocumentViewer = forwardRef<
     const explicit = props.scaleRevision !== scaleRevision.current
     scaleRevision.current = props.scaleRevision
     if (scale === undefined) {
-      pendingScale.current = undefined
+      if (!fitWidth) pendingScale.current = undefined
       return
     }
     const now = performance.now()
@@ -1455,8 +1508,14 @@ export const PdfDocumentViewer = forwardRef<
     )
       return
     if (gestureActiveRef.current) pendingScale.current = scale
-    else applyControlledScale(scale)
-  }, [scale, props.scaleRevision])
+    else {
+      applyControlledScale(scale)
+      if (explicit) {
+        restoredPosition.current = null
+        flushProgressRef.current?.()
+      }
+    }
+  }, [scale, fitWidth, props.scaleRevision])
 
   // 受控页码。
   useEffect(() => {
@@ -1837,6 +1896,9 @@ export const PdfDocumentViewer = forwardRef<
     const viewport = viewportRect()
     if (
       !viewer ||
+      !initializedSource.current ||
+      initializedSource.current !== progressOptions.current.source ||
+      gestureActiveRef.current ||
       !viewport ||
       viewport.height <= 0 ||
       viewport.width <= 0 ||
@@ -1855,7 +1917,14 @@ export const PdfDocumentViewer = forwardRef<
       ) ?? pages[0]
     const verticalPercentage = pagePercentage(viewport.top, target.rect)
     if (verticalPercentage === undefined) return { status: 'pending' }
-    const position = { pageNumber: target.pageNumber, verticalPercentage }
+    const position = {
+      pageNumber: target.pageNumber,
+      verticalPercentage,
+      pdfZoom: {
+        scale: viewer.currentScale,
+        baseline: baselineScaleRef.current
+      }
+    }
     lastStablePosition.current = position
     return { status: 'ready', position }
   }, [])
@@ -2254,6 +2323,7 @@ export const PdfDocumentViewer = forwardRef<
         scrollToCroppedPage(pageNumber)
       },
       setScale: (nextScale) => {
+        widthScaleMode.current = undefined
         cancelLayoutRestore()
         restoredPosition.current = null
         restoredTextPosition.current = null

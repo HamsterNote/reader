@@ -567,6 +567,23 @@ export function EngineDocumentViewer(props: Props) {
       beginPositionChange()
     previousViewport.current = { owner: positionOwner, key: viewportKey }
   }, [positionOwner, viewportKey, beginPositionChange])
+  const zoomCommand = useRef({
+    owner: positionOwner,
+    revision: props.nativeLayoutZoomRevision
+  })
+  useLayoutEffect(() => {
+    const previous = zoomCommand.current
+    zoomCommand.current = {
+      owner: positionOwner,
+      revision: props.nativeLayoutZoomRevision
+    }
+    if (
+      pdfTouch &&
+      previous.owner === positionOwner &&
+      previous.revision !== props.nativeLayoutZoomRevision
+    )
+      progressEnabled.current = true
+  }, [pdfTouch, positionOwner, props.nativeLayoutZoomRevision])
   useEffect(() => {
     if (!rootElement || source?.format !== 'pdf') return
     // Native capture runs before PDF portal/drag listeners can stop the event.
@@ -2079,6 +2096,7 @@ export function EngineDocumentViewer(props: Props) {
                 : props.scale
             }
             defaultScale={props.defaultScale}
+            restoredZoom={props.layoutReadingProgress?.pdfZoom}
             scaleRevision={props.nativeLayoutZoomRevision}
             fitWidth={props.nativeLayoutZoom === 'fit-width'}
             ranges={ranges}

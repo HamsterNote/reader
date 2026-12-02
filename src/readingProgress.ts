@@ -1,6 +1,8 @@
 import type {
   ReaderBookmark,
   ReaderData,
+  ReaderLayoutReadingProgress,
+  ReaderPdfLayoutZoom,
   ReaderTextAnchor,
   ReaderTextReadingProgress
 } from './types/readerData'
@@ -31,17 +33,35 @@ export function normalizeTextAnchor(
 }
 
 /** Display-only conversion. Never replace the stored record on read/restore. */
-export function normalizeBookmark(value: unknown): ReaderBookmark | undefined {
+export function normalizePdfLayoutZoom(
+  value: unknown
+): ReaderPdfLayoutZoom | undefined {
+  const { scale, baseline } = object(value)
+  return typeof scale === 'number' &&
+    Number.isFinite(scale) &&
+    scale > 0 &&
+    typeof baseline === 'number' &&
+    Number.isFinite(baseline) &&
+    baseline > 0
+    ? { scale, baseline }
+    : undefined
+}
+
+export function normalizeBookmark(
+  value: unknown
+): ReaderLayoutReadingProgress | undefined {
   const anchor = normalizeTextAnchor(value)
   if (anchor) return anchor
   const v = object(value)
   if (!page(v.pageNumber)) return undefined
   const verticalPercentage = normalizePercentage(v.verticalPercentage) ?? 0
+  const pdfZoom = normalizePdfLayoutZoom(v.pdfZoom)
   return verticalPercentage === v.verticalPercentage
-    ? (value as ReaderBookmark)
+    ? (value as ReaderLayoutReadingProgress)
     : {
         pageNumber: v.pageNumber,
-        verticalPercentage
+        verticalPercentage,
+        ...(pdfZoom && { pdfZoom })
       }
 }
 
@@ -87,7 +107,7 @@ export function resolveReadingProgress(
 }
 
 export type ReadingPosition =
-  | { readonly status: 'ready'; readonly position: ReaderBookmark }
+  | { readonly status: 'ready'; readonly position: ReaderLayoutReadingProgress }
   | { readonly status: 'pending' | 'failed' }
 
 export function invalidStoredProgress(

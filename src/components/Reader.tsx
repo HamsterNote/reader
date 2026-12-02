@@ -9,6 +9,7 @@ import { removeHiddenPageNumbers } from '../pdf/hiddenPages'
 import type { HiddenPageEntry } from '../pdf/hiddenPages'
 import {
   normalizeBookmark,
+  normalizePdfLayoutZoom,
   normalizeTextProgress,
   invalidStoredProgress,
   resolveReadingProgress
@@ -622,30 +623,48 @@ function whenEnabled<Value>(enabled: boolean, value: Value): Value | undefined {
   return enabled ? value : undefined
 }
 
-function useReaderLayoutZoom() {
-  const [layoutZoom, setLayoutZoom] = useState<ReaderLayoutZoom>('fit-width')
+function withSavedPdfZoom(position: ReaderBookmark, saved: unknown) {
+  const pdfZoom = normalizePdfLayoutZoom(saved)
+  return pdfZoom ? { ...position, pdfZoom } : position
+}
+
+function useReaderLayoutZoom(pdfSource: ReaderEngineSource | undefined) {
+  const [command, setCommand] = useState<{
+    source: ReaderEngineSource | undefined
+    zoom: ReaderLayoutZoom | undefined
+  }>({ source: pdfSource, zoom: undefined })
+  if (command.source !== pdfSource)
+    setCommand({ source: pdfSource, zoom: undefined })
   const [resolvedLayoutScale, setResolvedLayoutScale] = useState(1)
   const [layoutZoomRevision, setLayoutZoomRevision] = useState(0)
-  const handleLayoutZoomChange = useCallback((nextZoom: ReaderLayoutZoom) => {
-    setLayoutZoom(nextZoom)
-    setLayoutZoomRevision((revision) => revision + 1)
-    if (nextZoom !== 'fit-width') setResolvedLayoutScale(nextZoom)
-  }, [])
+  const handleLayoutZoomChange = useCallback(
+    (nextZoom: ReaderLayoutZoom) => {
+      setCommand({ source: pdfSource, zoom: nextZoom })
+      setLayoutZoomRevision((revision) => revision + 1)
+      if (nextZoom !== 'fit-width') setResolvedLayoutScale(nextZoom)
+    },
+    [pdfSource]
+  )
+  const clearPdfZoomCommand = useCallback(() => {
+    if (pdfSource) setCommand({ source: pdfSource, zoom: undefined })
+  }, [pdfSource])
 
+  const activeZoom = command.source === pdfSource ? command.zoom : undefined
   return {
-    layoutZoom,
+    layoutZoom: pdfSource ? activeZoom : (activeZoom ?? 'fit-width'),
     layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
-    handleLayoutZoomChange
+    handleLayoutZoomChange,
+    clearPdfZoomCommand
   }
 }
 
 function resolveBottomBarLayoutZoom(
   renderMode: ReaderRenderMode,
   useVirtualPaper: boolean,
-  layoutZoom: ReaderLayoutZoom
-): ReaderLayoutZoom | undefined {
+  layoutZoom: number | 'fit-width'
+): number | 'fit-width' | undefined {
   return renderMode === 'layout' && !useVirtualPaper ? layoutZoom : undefined
 }
 
@@ -1050,8 +1069,11 @@ export function Reader({
     layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
-    handleLayoutZoomChange
-  } = useReaderLayoutZoom()
+    handleLayoutZoomChange,
+    clearPdfZoomCommand
+  } = useReaderLayoutZoom(
+    engineSource?.format === 'pdf' ? engineSource : undefined
+  )
   const [internalEdgeCropEditing, setInternalEdgeCropEditing] = useState(false)
   const [internalSelectedTool, setInternalSelectedTool] =
     useState<ReaderPageTool>('text-selection')
@@ -1688,10 +1710,14 @@ export function Reader({
         return { ...data }
       }
 
+      const layoutReadingProgress = withSavedPdfZoom(
+        sourcePosition,
+        data?.layoutReadingProgress?.pdfZoom
+      )
       setNativeLayoutPositionHandoff({
         document,
         replacedValueKey: getReaderBookmarkKey(data?.layoutReadingProgress),
-        value: sourcePosition
+        value: layoutReadingProgress
       })
       const persistedVirtualPaperKey = getReaderVirtualPaperKey(
         data?.virtualPaper
@@ -1720,7 +1746,7 @@ export function Reader({
 
       return useVirtualPaper
         ? { ...data, virtualPaper }
-        : { ...data, layoutReadingProgress: sourcePosition }
+        : { ...data, layoutReadingProgress }
     },
     [
       data,
@@ -1764,6 +1790,7 @@ export function Reader({
         nextMode,
         handoff
       )
+      if (nextMode === 'text') clearPdfZoomCommand()
       completedModeHandoffRef.current = {
         sourceMode: resolvedRenderMode,
         nextMode
@@ -1788,6 +1815,7 @@ export function Reader({
     },
     [
       edgeCropEditing,
+      clearPdfZoomCommand,
       engineSource,
       data,
       document,
@@ -2963,7 +2991,9 @@ export function Reader({
                   layoutZoom={resolveBottomBarLayoutZoom(
                     resolvedRenderMode,
                     useVirtualPaper,
-                    layoutZoom
+                    layoutZoom === 'fit-width'
+                      ? layoutZoom
+                      : resolvedLayoutScale
                   )}
                   resolvedLayoutScale={resolvedLayoutScale}
                   touchPanMode={resolvedTouchPanMode}

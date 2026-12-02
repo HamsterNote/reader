@@ -52,7 +52,7 @@ export type DefaultBottomBarProps = ToolbarFileNavigationProps & {
   readonly epubPagination?: boolean
   readonly ocrEnabled: boolean
   readonly fontScale: ReaderFontScale | undefined
-  readonly layoutZoom: ReaderLayoutZoom | undefined
+  readonly layoutZoom: number | 'fit-width' | undefined
   readonly resolvedLayoutScale: number
   readonly touchPanMode: ReaderTouchPanMode
   readonly edgeCropEditing: boolean

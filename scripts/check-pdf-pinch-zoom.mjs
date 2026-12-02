@@ -342,7 +342,8 @@ try {
     const midRebound = await metrics()
     assert(midRebound.transform !== '', 'C3 rebound still animating at 100ms')
     const reboundMs = await page.evaluate(() => window.reboundDuration)
-    assert(reboundMs <= 250, `C3 rebound took ${reboundMs}ms`)
+    // The mutation observer sees the first rendered frame after the deadline.
+    assert(reboundMs <= 250 + 1000 / 60, `C3 rebound took ${reboundMs}ms`)
     const rebound = await metrics()
     assert.equal(rebound.transform, '', 'C3 rebound clears transform by 400ms')
     near(
@@ -1403,6 +1404,73 @@ try {
       selected,
       thirdFingerScale: start.scale,
       recoveredScale: (await metrics()).scale
+    })
+  }
+
+  // The fixture is 600 PDF points, or 800 CSS px at PDF.js scale 1.
+  {
+    await page.setViewportSize({ width: 1000, height: 720 })
+    const waitForPages = (count) =>
+      page.waitForFunction(
+        (expected) =>
+          document.querySelectorAll('.pdfViewer .page').length === expected &&
+          window.pdfPinchHarness?.metrics().scale > 0,
+        count
+      )
+    const wide = await hardReset(3, '?persistence&width=960')
+    near(wide.pages[0].width, 800, 1, '120% fit starts at 100%')
+    const initial = await hardReset(3, '?persistence&width=640')
+    near(initial.pages[0].width, 640, 1, '80% fit starts at 80%')
+    await pinchTo(initial.anchor, 80, 120)
+    const zoomed = await metrics()
+    near(zoomed.pages[0].width, 960, 1, 'pinch applies 120% absolute zoom')
+    const saved = await page
+      .waitForFunction(() => {
+        const progress = JSON.parse(
+          sessionStorage.getItem('pdf-progress:primary') ?? '{}'
+        ).layoutReadingProgress
+        return progress?.pdfZoom?.scale > 1 ? progress : undefined
+      })
+      .then((handle) => handle.jsonValue())
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('secondary')
+    )
+    await waitForPages(2)
+    near(
+      (await metrics()).pages[0].width,
+      640,
+      1,
+      'another PDF gets its own initial zoom'
+    )
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('primary')
+    )
+    await waitForPages(3)
+    near(
+      (await metrics()).pages[0].width,
+      zoomed.pages[0].width,
+      1,
+      'switching back restores zoom'
+    )
+    await page.reload()
+    await waitForPages(3)
+    near(
+      (await metrics()).pages[0].width,
+      zoomed.pages[0].width,
+      1,
+      'reload restores zoom'
+    )
+    await page.waitForFunction(
+      (scrollTop) =>
+        Math.abs(window.pdfPinchHarness.metrics().scrollTop - scrollTop) <= 2,
+      zoomed.scrollTop
+    )
+    report.cases.push({
+      case: 'HAM-439 saved zoom',
+      widePageWidth: wide.pages[0].width,
+      initialPageWidth: initial.pages[0].width,
+      reopenedPageWidth: (await metrics()).pages[0].width,
+      saved
     })
   }
 

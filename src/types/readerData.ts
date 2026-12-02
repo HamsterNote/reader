@@ -40,6 +40,15 @@ export type ReaderPagePositionBookmark = {
 /** 精确书签优先使用文字锚点，无文字时使用页内纵向百分比。 */
 export type ReaderBookmark = ReaderTextAnchor | ReaderPagePositionBookmark
 
+export type ReaderPdfLayoutZoom = {
+  readonly scale: number
+  readonly baseline: number
+}
+
+export type ReaderLayoutReadingProgress = ReaderBookmark & {
+  readonly pdfZoom?: ReaderPdfLayoutZoom
+}
+
 /** VirtualPaper 可持久化的最后浏览位置、缩放与文字锚点。 */
 export type ReaderVirtualPaperState = {
   readonly x: number
@@ -75,7 +84,7 @@ export type ReaderData = {
   readonly ocrTexts?: Record<number, readonly IntermediateText[]>
   readonly virtualPaper?: ReaderVirtualPaperState
   /** Layout 阅读进度：PDF 引擎始终记录安全线页内比例，其他布局仍文字优先；兼容旧文字记录。 */
-  readonly layoutReadingProgress?: ReaderBookmark
+  readonly layoutReadingProgress?: ReaderLayoutReadingProgress
   readonly textReadingProgress?: ReaderTextReadingProgress
   readonly bookmarks?: readonly ReaderBookmark[]
   /** @deprecated 使用可精确定位到文字的 `bookmarks`。 */
