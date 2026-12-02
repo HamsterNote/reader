@@ -13,6 +13,12 @@ import {
 
 export type OcrText = Pick<IntermediateText, 'id' | 'content' | 'polygon'>
 type NormalizedOcrBlock = IntermediateText & { ocrNormalized?: true }
+const nativeProviders = new WeakSet<ReaderExtraOcr>()
+
+export function isNativeOcrPageProvider(provider?: ReaderExtraOcr): boolean {
+  return provider !== undefined && nativeProviders.has(provider)
+}
+
 const nativeTextSize = new WeakMap<
   IntermediateText,
   { width: number; height: number }
@@ -103,7 +109,7 @@ export function createOcrPageProvider(
   recognize: (base64: string) => Promise<readonly unknown[]>,
   preserveNormalized?: () => boolean
 ): ReaderExtraOcr {
-  return async (source) => {
+  const provider: ReaderExtraOcr = async (source) => {
     const base64 = ocrImageBase64(source)
     if (base64.length > OCR_MAX_BASE64) throw ocrError('OCR_INPUT_TOO_LARGE')
     if (!isOcrBase64(base64)) throw ocrError('OCR_INVALID_REQUEST')
@@ -141,6 +147,8 @@ export function createOcrPageProvider(
     if (!content.length) throw ocrError('OCR_NO_TEXT')
     return new IntermediatePage({ id: 'ocr-page', number: 1, ...size, content })
   }
+  nativeProviders.add(provider)
+  return provider
 }
 
 export const OCR_ERRORS = {

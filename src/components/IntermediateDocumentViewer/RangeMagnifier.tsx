@@ -58,10 +58,9 @@ function renderTextSession(
   point: MagnifierPoint
 ) {
   if (text) {
-    const render = source.matches('.pdfViewer')
-      ? renderPdfMagnifierText
-      : renderFlowMagnifierText
-    render(text, source, point)
+    if (source.matches('.pdfViewer'))
+      renderPdfMagnifierText(text, source, point, focus)
+    else renderFlowMagnifierText(text, source, point)
   }
   if (!marker) return
   const projection = projectInsertionMarker(focus, point)

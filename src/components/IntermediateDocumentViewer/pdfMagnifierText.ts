@@ -34,6 +34,7 @@ const caches = new WeakMap<
   Map<HTMLElement, { key: string; copy: HTMLElement }>
 >()
 const ocrTextLayerSelector = '.hamster-reader__pdf-ocr-text-layer'
+const textLayerSelector = `:is(.textLayer, ${ocrTextLayerSelector})`
 
 function copyText(source: HTMLElement): HTMLElement {
   const doc = source.ownerDocument
@@ -60,44 +61,65 @@ export function clearPdfMagnifierText(output: HTMLElement): void {
   output.replaceChildren()
 }
 
-function prefersOfficialText(layer: HTMLElement): boolean {
-  if (!layer.matches(ocrTextLayerSelector)) return false
-  return Array.from(
-    layer.closest('.page')!.querySelectorAll('.textLayer')
-  ).some(
-    (official) =>
-      Boolean(official.textContent?.trim()) &&
-      official.getClientRects().length > 0
+function intersectsLens(rect: DOMRect, point: MagnifierPoint, radius: number) {
+  return Boolean(
+    rect.width &&
+    rect.height &&
+    rect.right >= point.clientX - radius &&
+    rect.left <= point.clientX + radius &&
+    rect.bottom >= point.clientY - radius &&
+    rect.top <= point.clientY + radius
   )
+}
+
+function useTextLayer(
+  layer: HTMLElement,
+  focusedLayer: Element | null,
+  point: MagnifierPoint,
+  radius: number
+): boolean {
+  const page = layer.closest<HTMLElement>('.page')!
+  if (!page.querySelector(ocrTextLayerSelector)) return true
+  const isOcr = layer.matches(ocrTextLayerSelector)
+  if (focusedLayer?.closest('.page') === page)
+    return isOcr === focusedLayer.matches(ocrTextLayerSelector)
+  const officialTextInLens = Array.from(
+    page.querySelectorAll('.textLayer span')
+  ).some(
+    (span) =>
+      Boolean(span.textContent?.trim()) &&
+      intersectsLens(span.getBoundingClientRect(), point, radius)
+  )
+  return isOcr !== officialTextInLens
 }
 
 /** Render the current viewport, not a snapshot of the drag's starting page. */
 export function renderPdfMagnifierText(
   output: HTMLElement,
   source: HTMLElement,
-  point: MagnifierPoint
+  point: MagnifierPoint,
+  focus: PdfMagnifierFocus
 ): void {
   const radius = TEXT_LENS_SIZE_PX / (2 * TEXT_LENS_MAGNIFICATION)
   const previous = caches.get(output)
   const next = new Map<HTMLElement, { key: string; copy: HTMLElement }>()
+  const endpoint = focus.end
+    ? focus.range.endContainer
+    : focus.range.startContainer
+  const element =
+    endpoint instanceof Element ? endpoint : endpoint.parentElement
+  const focusedLayer = element?.closest(textLayerSelector) ?? null
   const layers = source.querySelectorAll<HTMLElement>(
-    `.page :is(.textLayer, ${ocrTextLayerSelector})`
+    `.page ${textLayerSelector}`
   )
   for (const layer of layers) {
     const rect = layer.getBoundingClientRect()
     if (
-      !rect.width ||
-      !rect.height ||
-      rect.right < point.clientX - radius ||
-      rect.left > point.clientX + radius ||
-      rect.bottom < point.clientY - radius ||
-      rect.top > point.clientY + radius ||
-      layer.closest<HTMLElement>('.page')?.style.display === 'none'
+      !intersectsLens(rect, point, radius) ||
+      layer.closest<HTMLElement>('.page')?.style.display === 'none' ||
+      !useTextLayer(layer, focusedLayer, point, radius)
     )
       continue
-    // OCR supplies the text for scanned pages. On mixed pages the visible
-    // PDF.js layer already supplies the lens text.
-    if (prefersOfficialText(layer)) continue
     const key = `${rect.width}:${rect.height}:${layer.textContent}:${Array.from(
       layer.querySelectorAll<HTMLElement>('span')
     )
