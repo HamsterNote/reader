@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { assert, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { ImageParser } from '@hamster-note/image-parser'
 import { fetchOcrContent } from '../../src/components/IntermediateDocumentViewer/ocrContent'
 
@@ -19,11 +19,10 @@ it('uses ImageParser.encode with the source PNG when no provider is injected', a
   expect(encode).toHaveBeenCalledTimes(1)
   const call = encode.mock.calls[0]!
   expect(call).toHaveLength(1)
-  const [blob] = call
-  assert(blob instanceof Blob, 'ImageParser.encode must receive a Blob')
-  expect(blob).not.toBeInstanceOf(File)
+  const blob = call[0] as Blob
+  const pngBytes = Buffer.from(source.slice(source.indexOf(',') + 1), 'base64')
+  expect(Object.prototype.toString.call(blob)).toBe('[object Blob]')
   expect(blob.type).toBe('image/png')
-  expect(Buffer.from(await blob.arrayBuffer())).toEqual(
-    Buffer.from(source.slice(source.indexOf(',') + 1), 'base64')
-  )
+  expect(blob.size).toBe(pngBytes.length)
+  expect(Buffer.from(await blob.arrayBuffer())).toEqual(pngBytes)
 })
