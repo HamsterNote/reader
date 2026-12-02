@@ -1,6 +1,7 @@
 ## [3.1.1] - 2026-12-01
 
 - HAM-444：阅读器工具栏、页面浏览、加载和确认界面复用 components 0.4 的 Web 组件与主题 token。
+- HAM-447：从公开 npm 安装 `@hamster-note/components@0.4.0-beta.0`。
 - 纳入默认分支已合并的 PDF 桌面缩放、顶部留白与 EPUB 高亮交互修复。
 
 ## 3.0.4
