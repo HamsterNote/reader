@@ -62,6 +62,7 @@ export function PdfOcrTextLayer({
         images={[]}
         baseImageSource={undefined}
         ocrTexts={displayed}
+        fitOcrTextBox
         setTextRef={(text) => (element) => {
           if (!element) return
           element.dataset.selectionStartOffset = String(offsets.get(text))

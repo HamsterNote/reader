@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deriveLayoutSelectionRange } from '../src/components/IntermediateDocumentViewer/layoutHighlightAdapter'
 import { getTextBbox } from '../src/components/IntermediateDocumentViewer/pageContentGeometry'
 import { buildTextSpanStyle } from '../src/components/IntermediateDocumentViewer/textSpanStyle'
+import { pdfRangeClientRects } from '../src/pdf/pdfSelectionPaint'
 import type { ReaderSelectionRange } from '../src/types/selection'
 
 const originalGetContext = HTMLCanvasElement.prototype.getContext
@@ -108,6 +109,39 @@ describe('multiline absolute text highlight geometry', () => {
 
     // Then: 自然宽度已经等于 bbox，不应再叠加水平缩放。
     expect(style.transform).toBe('')
+  })
+
+  it('keeps the final OCR question mark inside the scaled highlight clip', () => {
+    const text = makeMultilineText('如何设计那组实现飞行和呱呱叫的行为的类呢？')
+    const bbox = getTextBbox(text)
+    const style = buildTextSpanStyle(text, bbox, true, undefined, true)
+    const scale = Number(style.transform?.match(/scaleX\(([^)]+)\)/)?.[1])
+    expect(scale).toBeLessThan(1)
+
+    const span = document.createElement('span')
+    span.dataset.selectionStartOffset = '0'
+    span.textContent = text.content
+    span.getBoundingClientRect = () =>
+      new DOMRect(bbox.x, bbox.y, parseFloat(String(style.width)) * scale, 20)
+    const range = document.createRange()
+    range.selectNodeContents(span.firstChild!)
+    range.getClientRects = () => [] as unknown as DOMRectList
+    const glyphRight = bbox.x + bbox.width
+    const glyphLeft = glyphRight - 20 * scale
+    const measure = vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const fragment = range.cloneRange()
+      fragment.getClientRects = () =>
+        [new DOMRect(bbox.x, bbox.y, bbox.width, 20)] as unknown as DOMRectList
+      return fragment
+    })
+    try {
+      expect(range.toString().at(-1)).toBe('？')
+      const [highlight] = pdfRangeClientRects(range)
+      expect(highlight.left).toBeLessThanOrEqual(glyphLeft)
+      expect(highlight.right).toBeGreaterThanOrEqual(glyphRight - 0.001)
+    } finally {
+      measure.mockRestore()
+    }
   })
 
   it('maps a first-line selection into only the first line slot', () => {

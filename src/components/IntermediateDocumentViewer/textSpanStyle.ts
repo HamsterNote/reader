@@ -166,7 +166,8 @@ export const buildTextSpanStyle = (
   text: RenderableIntermediateText,
   bbox: ReturnType<typeof getTextBbox>,
   enableTextWidthScale = false,
-  fontScale?: ReaderFontScale
+  fontScale?: ReaderFontScale,
+  fitScaledTextBox = false
 ): CSSProperties => {
   const textTransform = getTextTransform(text, !!bbox.rotation)
   const textWidthScale = enableTextWidthScale
@@ -179,15 +180,15 @@ export const buildTextSpanStyle = (
   ]
     .filter(Boolean)
     .join(' ')
+  // PDF OCR uses the transformed span as its hit and highlight clip box.
+  const boxWidth = bbox.width / (fitScaledTextBox ? (textWidthScale ?? 1) : 1)
 
   return {
     position: 'absolute',
     left: Number.isFinite(bbox.x) ? `${bbox.x}px` : '0px',
     top: Number.isFinite(bbox.y) ? `${bbox.y}px` : '0px',
     width:
-      Number.isFinite(bbox.width) && bbox.width > 0
-        ? `${bbox.width}px`
-        : undefined,
+      Number.isFinite(boxWidth) && boxWidth > 0 ? `${boxWidth}px` : undefined,
     height:
       Number.isFinite(bbox.height) && bbox.height > 0
         ? `${bbox.height}px`
