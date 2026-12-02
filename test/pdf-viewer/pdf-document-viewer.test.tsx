@@ -1456,6 +1456,65 @@ describe('PdfDocumentViewer 接线', () => {
     })
   })
 
+  it.each([false, true])(
+    'rejects an invalid late text anchor with newer explicit scale=%s',
+    async (hasNewScale) => {
+      const ref = createRef<PdfDocumentViewerRef>()
+      const source = { data: readFixture('pdf/two-column.pdf') }
+      const view = renderViewer({ source }, ref)
+      await act(async () => {})
+      const viewer = latestViewer()
+      const container = viewer.container
+      const target = viewer.getPageView(0)!.div
+      target.getBoundingClientRect = () =>
+        new DOMRect(0, -container.scrollTop, 400 * viewer.currentScale, 300)
+      container.scrollTop = 80
+      container.scrollLeft = 20
+      const before = ref.current!.captureReadingPosition()
+      const request = ref
+        .current!.scrollToAnchor(
+          {
+            pageNumber: 1,
+            textId: 'missing',
+            text: 'missing',
+            offset: 100000
+          },
+          { preserveOnFailure: true, pdfZoom: { scale: 1.2, baseline: 0.6 } }
+        )
+        .catch((error: unknown) => error)
+      expect(target.getBoundingClientRect().width).toBe(480)
+      if (hasNewScale) {
+        view.rerender(
+          <PdfDocumentViewer
+            source={source}
+            scale={1.5}
+            scaleRevision={1}
+            ref={ref}
+          />
+        )
+      }
+      emitTextLayer(1, ['Left column line one', 'Left column line two'])
+      await act(async () => {})
+      expect(await request).toMatchObject({
+        message: '文字位置无法定位，原数据已保留'
+      })
+      expect(target.getBoundingClientRect().width).toBe(hasNewScale ? 600 : 400)
+      if (hasNewScale) {
+        expect(ref.current!.captureReadingPosition()).toMatchObject({
+          status: 'ready',
+          position: { pdfZoom: { scale: 1.5, baseline: 1.5 } }
+        })
+      } else {
+        expect(ref.current!.captureReadingPosition()).toEqual(before)
+        expect(container.scrollTop).toBe(80)
+        expect(container.scrollLeft).toBe(20)
+        vi.spyOn(container, 'clientWidth', 'get').mockReturnValue(320)
+        act(() => resizeObserverMock.trigger(container))
+        expect(Reflect.get(viewer, 'currentScaleValue')).toBe('0.8')
+      }
+    }
+  )
+
   it('keeps geometry usable when current text extraction fails, but refuses a no-text handoff', async () => {
     const ref = createRef<PdfDocumentViewerRef>()
     const view = renderViewer({}, ref)

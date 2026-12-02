@@ -1515,6 +1515,56 @@ try {
       case: 'HAM-439 late progress',
       restored
     })
+
+    await page.evaluate(() => sessionStorage.removeItem('pdf-progress:primary'))
+    const beforeFailure = await hardReset(3, '?persistence&width=640')
+    await page.evaluate(() =>
+      window.pdfPinchHarness.setLayoutProgress({
+        pageNumber: 2,
+        textId: 'missing',
+        text: 'missing',
+        offset: 100000,
+        pdfZoom: { scale: 1.2, baseline: 0.6 }
+      })
+    )
+    await page
+      .getByRole('alert')
+      .getByText('文字位置无法定位，原数据已保留')
+      .waitFor()
+    const afterFailure = await metrics()
+    near(
+      afterFailure.pages[1].width,
+      beforeFailure.pages[1].width,
+      1,
+      'failed restore rolls back page width'
+    )
+    near(
+      afterFailure.scrollTop,
+      beforeFailure.scrollTop,
+      1,
+      'failed restore rolls back vertical scroll'
+    )
+    near(
+      afterFailure.scrollLeft,
+      beforeFailure.scrollLeft,
+      1,
+      'failed restore rolls back horizontal scroll'
+    )
+    await pinchTo({ x: 320, y: 300 }, 80, 320)
+    const clampedWidth = (await metrics()).pages[1].width
+    near(
+      clampedWidth,
+      1920,
+      2,
+      'failed restore preserves the original gesture baseline'
+    )
+    report.cases.push({
+      case: 'HAM-439 invalid late text anchor',
+      beforeWidth: beforeFailure.pages[1].width,
+      restoredWidth: afterFailure.pages[1].width,
+      restoredScrollTop: afterFailure.scrollTop,
+      clampedWidth
+    })
   }
 
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)
