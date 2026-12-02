@@ -291,6 +291,8 @@ function Harness() {
     if (persistence) setData(readSaved(value))
   }
   control.reset = () => setKey((current) => current + 1)
+  control.setLayoutProgress = (layoutReadingProgress) =>
+    setData((current) => ({ ...current, layoutReadingProgress }))
   control.setMode = (value) => {
     setMode(value)
     setKey((current) => current + 1)
@@ -497,6 +499,7 @@ declare global {
       layoutProgressSaves: () => number
       counts: () => typeof counters
       setDoc: (doc: DocName) => void
+      setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
       setScale: (scale: number | null, explicit?: boolean) => void
       echoScale: () => void
       scaleEchoes: () => number[]
@@ -507,6 +510,7 @@ declare global {
 
 const control: {
   setDoc: (value: DocName) => void
+  setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
   swapSameInstance: (value: DocName) => void
   reset: () => void
   setMode: (value: 'single' | 'dual') => void
@@ -522,6 +526,7 @@ const control: {
   echoScale: () => void
 } = {
   setDoc: () => undefined,
+  setLayoutProgress: () => undefined,
   swapSameInstance: () => undefined,
   reset: () => undefined,
   setMode: () => undefined,
@@ -559,6 +564,7 @@ window.pdfPinchHarness = {
   layoutProgressSaves: () => layoutProgressSaves,
   counts: () => ({ ...counters }),
   setDoc: (doc) => control.setDoc(doc),
+  setLayoutProgress: (progress) => control.setLayoutProgress(progress),
   setScale: (value, explicit) => control.setScale(value, explicit),
   echoScale: () => control.echoScale(),
   scaleEchoes: () => [...echoLog],

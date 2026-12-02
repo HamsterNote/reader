@@ -1410,12 +1410,17 @@ try {
   // The fixture is 600 PDF points, or 800 CSS px at PDF.js scale 1.
   {
     await page.setViewportSize({ width: 1000, height: 720 })
-    const waitForPages = (count) =>
+    const waitForPages = (count, width, pageIndex = 0) =>
       page.waitForFunction(
-        (expected) =>
-          document.querySelectorAll('.pdfViewer .page').length === expected &&
-          window.pdfPinchHarness?.metrics().scale > 0,
-        count
+        ({ count, width, pageIndex }) => {
+          const pages = document.querySelectorAll('.pdfViewer .page')
+          return (
+            pages.length === count &&
+            Math.abs(pages[pageIndex].getBoundingClientRect().width - width) <=
+              1
+          )
+        },
+        { count, width, pageIndex }
       )
     const wide = await hardReset(3, '?persistence&width=960')
     near(wide.pages[0].width, 800, 1, '120% fit starts at 100%')
@@ -1435,7 +1440,7 @@ try {
     await page.evaluate(() =>
       window.pdfPinchHarness.swapSameInstance('secondary')
     )
-    await waitForPages(2)
+    await waitForPages(2, 640)
     near(
       (await metrics()).pages[0].width,
       640,
@@ -1445,18 +1450,18 @@ try {
     await page.evaluate(() =>
       window.pdfPinchHarness.swapSameInstance('primary')
     )
-    await waitForPages(3)
+    await waitForPages(3, zoomed.pages[1].width, 1)
     near(
-      (await metrics()).pages[0].width,
-      zoomed.pages[0].width,
+      (await metrics()).pages[1].width,
+      zoomed.pages[1].width,
       1,
       'switching back restores zoom'
     )
     await page.reload()
-    await waitForPages(3)
+    await waitForPages(3, zoomed.pages[1].width, 1)
     near(
-      (await metrics()).pages[0].width,
-      zoomed.pages[0].width,
+      (await metrics()).pages[1].width,
+      zoomed.pages[1].width,
       1,
       'reload restores zoom'
     )
@@ -1469,8 +1474,46 @@ try {
       case: 'HAM-439 saved zoom',
       widePageWidth: wide.pages[0].width,
       initialPageWidth: initial.pages[0].width,
-      reopenedPageWidth: (await metrics()).pages[0].width,
+      reopenedPageWidth: (await metrics()).pages[1].width,
       saved
+    })
+
+    await page.evaluate(() => sessionStorage.removeItem('pdf-progress:primary'))
+    const withoutProgress = await hardReset(3, '?persistence&width=640')
+    near(
+      withoutProgress.pages[0].width,
+      640,
+      1,
+      'initial width before late progress'
+    )
+    await page.evaluate(() =>
+      window.pdfPinchHarness.setLayoutProgress({
+        pageNumber: 2,
+        verticalPercentage: 40,
+        pdfZoom: { scale: 1.2, baseline: 0.8 }
+      })
+    )
+    const restored = await page
+      .waitForFunction(() => {
+        const container = document.querySelector(
+          '.hamster-reader__pdf-viewer-container'
+        )
+        const target = container?.querySelector(
+          '.pdfViewer .page[data-page-number="2"]'
+        )
+        if (!target) return undefined
+        const box = target.getBoundingClientRect()
+        const top = container.getBoundingClientRect().top + container.clientTop
+        const verticalPercentage = (100 * (top - box.top)) / box.height
+        return Math.abs(box.width - 960) <= 1 &&
+          Math.abs(verticalPercentage - 40) < 0.15
+          ? { width: box.width, verticalPercentage }
+          : undefined
+      })
+      .then((handle) => handle.jsonValue())
+    report.cases.push({
+      case: 'HAM-439 late progress',
+      restored
     })
   }
 

@@ -1425,6 +1425,37 @@ describe('PdfDocumentViewer 接线', () => {
     expect(ref.current!.captureReadingPosition()).toEqual({ status: 'pending' })
   })
 
+  it('restores the anchor while an explicit scale takes precedence over persisted zoom', async () => {
+    const ref = createRef<PdfDocumentViewerRef>()
+    const source = { data: readFixture('pdf/two-column.pdf') }
+    const view = renderViewer({ source }, ref)
+    await act(async () => {})
+    await act(async () => {
+      view.rerender(
+        <PdfDocumentViewer
+          source={source}
+          scale={1.5}
+          scaleRevision={1}
+          ref={ref}
+        />
+      )
+    })
+    await act(async () => {
+      await ref.current!.scrollToAnchor(
+        { pageNumber: 2, verticalPercentage: 40 },
+        { pdfZoom: { scale: 1.2, baseline: 0.8 } }
+      )
+    })
+    expect(ref.current!.captureReadingPosition()).toEqual({
+      status: 'ready',
+      position: {
+        pageNumber: 2,
+        verticalPercentage: 40,
+        pdfZoom: { scale: 1.5, baseline: 1.5 }
+      }
+    })
+  })
+
   it('keeps geometry usable when current text extraction fails, but refuses a no-text handoff', async () => {
     const ref = createRef<PdfDocumentViewerRef>()
     const view = renderViewer({}, ref)

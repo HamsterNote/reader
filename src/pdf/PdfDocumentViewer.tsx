@@ -139,6 +139,7 @@ type AnchorNavigationOptions = {
   preserveOnFailure?: boolean
   waitForPage?: boolean
   publishProgress?: boolean
+  pdfZoom?: ReaderPdfLayoutZoom
 }
 
 export type PdfDocumentViewerProps = PdfOcrOptions & {
@@ -255,7 +256,7 @@ export type PdfDocumentViewerRef = {
    */
   readonly scrollToAnchor: (
     anchor: ReaderBookmark,
-    options?: { preserveOnFailure?: boolean }
+    options?: Pick<AnchorNavigationOptions, 'preserveOnFailure' | 'pdfZoom'>
   ) => Promise<void>
   /**
    * Internal restore path. Same contract as `scrollToAnchor`, except that a
@@ -1995,6 +1996,27 @@ export const PdfDocumentViewer = forwardRef<
       ? result.position
       : null
   }, [captureModeSwitchPosition])
+
+  const restoreNavigationZoom = (stored: ReaderPdfLayoutZoom | undefined) => {
+    const viewer = viewerRef.current
+    const options = progressOptions.current
+    const zoom = normalizePdfLayoutZoom(stored)
+    if (
+      !viewer ||
+      !zoom ||
+      initializedSource.current !== options.source ||
+      options.fitWidth ||
+      options.scale !== undefined ||
+      pendingScale.current !== undefined
+    )
+      return
+    if (gestureActiveRef.current) pinchZoomRef.current?.cancel()
+    widthScaleMode.current = undefined
+    if (Math.abs(viewer.currentScale - zoom.scale) > 0.001)
+      viewer.currentScale = zoom.scale
+    baselineScaleRef.current = zoom.baseline
+    pinchZoomRef.current?.syncTouchAction()
+  }
   /**
    * Public anchor navigation waits for attached positive layout before touching
    * PDF.js. Requests resolve after the destination rectangle is
@@ -2008,15 +2030,16 @@ export const PdfDocumentViewer = forwardRef<
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation superseded', 'AbortError')
     )
+    const original = {
+      top: containerRef.current?.scrollTop ?? 0,
+      left: containerRef.current?.scrollLeft ?? 0
+    }
+    restoreNavigationZoom(options.pdfZoom)
     restoredPosition.current = {
       anchor,
       publishProgress: options.publishProgress ?? false
     }
     restoredTextPosition.current = null
-    const original = {
-      top: containerRef.current?.scrollTop ?? 0,
-      left: containerRef.current?.scrollLeft ?? 0
-    }
     let stopLayout = () => {}
     const promise = new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -2184,7 +2207,7 @@ export const PdfDocumentViewer = forwardRef<
 
   const scrollToAnchor = (
     stored: ReaderBookmark,
-    options?: { preserveOnFailure?: boolean }
+    options?: Pick<AnchorNavigationOptions, 'preserveOnFailure' | 'pdfZoom'>
   ): Promise<void> =>
     navigateToAnchor(stored, { ...options, publishProgress: true })
 
