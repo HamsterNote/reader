@@ -41,11 +41,9 @@ import type {
 } from '@hamster-note/types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { CommentPanel } from './CommentPanel'
 import {
-  parseComments,
-  removeHighlightFromComments,
-  serializeComments
+  createReaderCommentStorage,
+  removeHighlightFromComments
 } from './commentStorage'
 import { convertEpubDocumentForReader } from './epubForReader'
 import { loadFileToMemory } from './fileMemoryLoader'
@@ -1060,7 +1058,8 @@ export function App() {
   const [loadedPages, setLoadedPages] = useState<number[]>([])
   const [rects, setRects] = useState<ReaderSelectionRectangle[]>([])
   const [selectedRectId, setSelectedRectId] = useState<string | null>(null)
-  const [comments, setComments] = useState<ReaderComment[]>([])
+  const [comments, setComments] = useState<readonly ReaderComment[]>([])
+  const [commentsError, setCommentsError] = useState<string>()
   const readerData = useMemo<ReaderData>(
     () => ({
       edgeCrop: {
@@ -1145,13 +1144,11 @@ export function App() {
     },
     [selectedTool, uploadedFile?.name]
   )
-  // 评论面板开关状态 + 当前激活的高亮 ID（用于自动勾选评论绑定）
-  const [isCommentPanelOpen, setIsCommentPanelOpen] = useState(false)
-  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
-    null
-  )
-  // 只有当前文件成功恢复评论后，持久化 effect 才允许写入，避免解析期间覆盖旧数据。
-  const loadedCommentsFileNameRef = useRef<string | null>(null)
+  const commentSession = useRef<{
+    store: ReturnType<typeof createReaderCommentStorage>
+    comments: readonly ReaderComment[] | null
+    queue: Promise<void>
+  } | null>(null)
   // OCR 持久化同理：仅当当前文件的 OCR 数据完成恢复后才允许写回
   const loadedOcrFileNameRef = useRef<string | null>(null)
   const selectionRef = useRef<ReaderSelectionRef>(null)
@@ -1322,42 +1319,44 @@ export function App() {
     [persistAnnotations, rects, pagePaintings, uploadedFile?.name]
   )
 
-  // onCommentHighlight：立即 resolve Promise 让 Reader 关闭 popover，
-  // 同时打开 CommentPanel 并设置 activeHighlightId（自动勾选评论绑定）
-  const handleCommentHighlight = useCallback(
-    (highlight: ReaderSelectionRange) => {
-      setActiveHighlightId(highlight.id)
-      setIsCommentPanelOpen(true)
-      return Promise.resolve(highlight)
+  const updateComments = useCallback(
+    async (
+      update: (current: readonly ReaderComment[]) => readonly ReaderComment[]
+    ) => {
+      const session = commentSession.current
+      if (!session?.comments) throw new Error('评论尚未加载')
+      const write = session.queue.then(async () => {
+        const next = update(session.comments ?? [])
+        await session.store.save(next)
+        session.comments = next
+        if (commentSession.current === session) {
+          setComments(next)
+          setCommentsError(undefined)
+        }
+      })
+      session.queue = write.catch(() => undefined)
+      await write
     },
     []
   )
 
-  // CommentPanel 的高亮跳转回调：滚动到指定 range
-  const handleJumpToHighlight = useCallback((highlightId: string) => {
-    selectionRef.current?.scrollToRange(highlightId)
-  }, [])
+  const handleCommentsChange = (next: readonly ReaderComment[]) =>
+    updateComments((current) => {
+      if (current !== comments) throw new Error('评论已更新，请重试')
+      return next
+    })
 
-  // CommentPanel 关闭回调
-  const handleCloseCommentPanel = useCallback(() => {
-    setIsCommentPanelOpen(false)
-    setActiveHighlightId(null)
-  }, [])
-
-  const handleCommentsChange = useCallback((next: readonly ReaderComment[]) => {
-    setComments(Array.from(next))
-  }, [])
-
-  // 评论数据持久化：随 comments 变化写入 localStorage
-  useEffect(() => {
-    const loadedFileName = loadedCommentsFileNameRef.current
-    if (!loadedFileName) return
-
-    localStorage.setItem(
-      `hamster-reader-demo:comments:${loadedFileName}`,
-      serializeComments(comments)
-    )
-  }, [comments])
+  const pruneComments = useCallback(
+    (update: Parameters<typeof updateComments>[0]) => {
+      if (!commentSession.current?.comments) return
+      const session = commentSession.current
+      updateComments(update).catch(() => {
+        if (commentSession.current === session)
+          setCommentsError('高亮对应的评论未能保存')
+      })
+    },
+    [updateComments]
+  )
 
   // onCreateRect 回调：history 启用后为 no-op（onAnnotationHistoryChange 负责状态更新）。
   const handleCreateRect = useCallback(() => {}, [])
@@ -1402,10 +1401,8 @@ export function App() {
     setSelectedRangeId(null)
     setSelectedRectId(null)
     persistAnnotations(uploadedFile?.name, [], [], {})
-    setComments([])
-    setIsCommentPanelOpen(false)
-    setActiveHighlightId(null)
-  }, [persistAnnotations, uploadedFile?.name])
+    pruneComments(() => [])
+  }, [persistAnnotations, pruneComments, uploadedFile?.name])
 
   const handleRemoveRange = useCallback(
     (id: string) => {
@@ -1414,12 +1411,9 @@ export function App() {
         persistAnnotations(uploadedFile?.name, newRanges, rects, pagePaintings)
         return newRanges
       })
-      setComments((prev) => removeHighlightFromComments(prev, id))
+      pruneComments((prev) => removeHighlightFromComments(prev, id))
       if (selectedRangeId === id) {
         setSelectedRangeId(null)
-      }
-      if (activeHighlightId === id) {
-        setActiveHighlightId(null)
       }
     },
     [
@@ -1427,7 +1421,7 @@ export function App() {
       rects,
       pagePaintings,
       selectedRangeId,
-      activeHighlightId,
+      pruneComments,
       uploadedFile?.name
     ]
   )
@@ -1756,11 +1750,39 @@ export function App() {
         )
       )
 
-      const storedComments = localStorage.getItem(
-        `hamster-reader-demo:comments:${file.name}`
-      )
-      loadedCommentsFileNameRef.current = file.name
-      setComments(parseComments(storedComments))
+      const commentsKey = `hamster-reader-demo:comments:${file.name}`
+      const commentStore = createReaderCommentStorage({
+        read: () => localStorage.getItem(commentsKey),
+        write: (value) => localStorage.setItem(commentsKey, value)
+      })
+      const session: NonNullable<typeof commentSession.current> = {
+        store: commentStore,
+        comments: null,
+        queue: commentSession.current?.queue ?? Promise.resolve()
+      }
+      commentSession.current = session
+      setComments([])
+      setCommentsError(undefined)
+      session.queue
+        .then(() => commentStore.load())
+        .then(
+          (loaded) => {
+            if (
+              commentSession.current !== session ||
+              !isCurrentSelection(selection)
+            )
+              return
+            session.comments = loaded
+            setComments(loaded)
+          },
+          () => {
+            if (
+              commentSession.current === session &&
+              isCurrentSelection(selection)
+            )
+              setCommentsError('无法加载评论')
+          }
+        )
 
       const parsedOcr = parseOcrStorage(
         localStorage.getItem(`${OCR_STORAGE_PREFIX}${file.name}`)
@@ -3152,7 +3174,12 @@ export function App() {
               onDrawingStrokeColorChange={setToolColor}
               colors={DEMO_READER_COLORS}
               comments={comments}
-              onCommentsChange={handleCommentsChange}
+              commentsError={commentsError}
+              onCommentsChange={
+                commentSession.current?.comments
+                  ? handleCommentsChange
+                  : undefined
+              }
               selectedRectId={selectedRectId}
               onCreateRect={handleCreateRect}
               onSelectRect={handleSelectRect}
@@ -3163,7 +3190,6 @@ export function App() {
                 resetKey: uploadedFile?.name ?? 'none'
               }}
               onAnnotationHistoryChange={handleAnnotationHistoryChange}
-              onCommentHighlight={handleCommentHighlight}
               onIntermediateDocumentRenderTiming={
                 handleIntermediateDocumentRenderTiming
               }
@@ -3184,16 +3210,6 @@ export function App() {
           {highlightDragPreview.highlight.text.trim() || '高亮内容'}
         </div>
       ) : null}
-      {isCommentPanelOpen && (
-        <CommentPanel
-          comments={comments}
-          ranges={ranges}
-          activeHighlightId={activeHighlightId}
-          onCommentsChange={handleCommentsChange}
-          onJumpToHighlight={handleJumpToHighlight}
-          onClose={handleCloseCommentPanel}
-        />
-      )}
     </main>
   )
 }

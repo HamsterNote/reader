@@ -6,6 +6,7 @@ function Harness() {
   const [ready, setReady] = useState(true)
   const [busy, setBusy] = useState(false)
   const [count, setCount] = useState(0)
+  const [page, setPage] = useState(2)
   return (
     <div style={{ padding: 40 }}>
       <button
@@ -31,8 +32,14 @@ function Harness() {
       <div data-testid='count' style={{ padding: 8 }}>
         {count}
       </div>
+      <button type='button' onClick={() => setPage(1)}>
+        First page
+      </button>
+      <button type='button' onClick={() => setPage(3)}>
+        Last page
+      </button>
       <ViewportPaginationControls
-        navigation={{ busy, canPrevious: true, canNext: true }}
+        navigation={{ busy, canPrevious: page > 1, canNext: page < 3 }}
         ready={ready}
         theme='light'
         onPrevious={() => setCount((value) => value + 1)}

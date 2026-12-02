@@ -1653,7 +1653,7 @@ describe('Reader renderMode', () => {
     expect(
       within(zoomMenu)
         .getAllByRole('menuitem')
-        .map((item) => item.textContent?.trim())
+        .map((item) => item.getAttribute('aria-label'))
     ).toEqual(['25%', '50%', '75%', '100%', '150%', '200%', '300%', '适配宽度'])
     expect(
       within(zoomMenu).getByRole('menuitem', { name: '适配宽度' })

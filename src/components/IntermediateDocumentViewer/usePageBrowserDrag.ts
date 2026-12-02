@@ -14,6 +14,7 @@ type PageBrowserDragOptions = {
   readonly elementRef: RefObject<HTMLElement | null>
   readonly isOpen: boolean
   readonly onDismiss: () => void
+  readonly edge?: 'left' | 'right'
 }
 
 function getFingerDelta(finger: Finger): {
@@ -30,7 +31,8 @@ function getFingerDelta(finger: Finger): {
 export function usePageBrowserDrag({
   elementRef,
   isOpen,
-  onDismiss
+  onDismiss,
+  edge = 'left'
 }: PageBrowserDragOptions): boolean {
   const [isDragging, setIsDragging] = useState(false)
 
@@ -98,7 +100,7 @@ export function usePageBrowserDrag({
       }
       if (direction !== 'horizontal') return
 
-      offsetX = Math.min(0, delta.x)
+      offsetX = edge === 'left' ? Math.min(0, delta.x) : Math.max(0, delta.x)
       element.style.setProperty(
         '--hamster-reader-page-browser-drag-x',
         `${offsetX}px`
@@ -132,7 +134,7 @@ export function usePageBrowserDrag({
       element.style.removeProperty('touch-action')
       reset()
     }
-  }, [elementRef, isOpen, onDismiss])
+  }, [elementRef, isOpen, onDismiss, edge])
 
   return isDragging
 }

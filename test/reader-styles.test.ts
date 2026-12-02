@@ -144,7 +144,7 @@ describe('reader styles', () => {
     // Then: only the new light variant introduces the light-theme border.
     expect(basePopoverRule?.[0]).toContain('border: 0')
     expect(lightPopoverRule?.[0]).toContain(
-      'border: 1px solid var(--hamster-reader-popover-border)'
+      'border: 1px solid var(--hn-color-border)'
     )
   })
 })

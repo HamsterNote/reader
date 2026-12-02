@@ -52,7 +52,7 @@ export type DefaultBottomBarProps = ToolbarFileNavigationProps & {
   readonly epubPagination?: boolean
   readonly ocrEnabled: boolean
   readonly fontScale: ReaderFontScale | undefined
-  readonly layoutZoom: ReaderLayoutZoom | undefined
+  readonly layoutZoom: number | 'fit-width' | undefined
   readonly resolvedLayoutScale: number
   readonly touchPanMode: ReaderTouchPanMode
   readonly edgeCropEditing: boolean
@@ -145,15 +145,17 @@ export function DefaultBottomBar(props: DefaultBottomBarProps) {
           layout={props.layout}
         />
       )}
-      <button
+      <Button
         type='button'
+        size='small'
+        variant='ghost'
         aria-label='目录'
         aria-expanded={props.outlineOpen}
         onClick={props.onOutlineToggle}
         disabled={!props.onOutlineToggle}
       >
         <Icon name='menu' />
-      </button>
+      </Button>
       <PopoverSeparator />
       {props.layoutZoom !== undefined && (
         <>

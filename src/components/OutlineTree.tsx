@@ -1,3 +1,4 @@
+import { Button, Icon } from '@hamster-note/components'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 export type OutlineTreeNode = {
@@ -108,23 +109,27 @@ function OutlineItems({
               style={{ paddingLeft: `${depth}em` }}
             >
               {hasChildren ? (
-                <button
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='small'
                   className='hamster-reader__outline-toggle'
                   aria-expanded={!isCollapsed}
                   aria-label={`${isCollapsed ? '展开' : '收起'} ${node.label}`}
                   onClick={() => onToggle(node.id)}
                 >
-                  {isCollapsed ? '▸' : '▾'}
-                </button>
+                  <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} />
+                </Button>
               ) : (
                 <span
                   aria-hidden='true'
                   className='hamster-reader__outline-toggle-placeholder'
                 />
               )}
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='small'
                 className='hamster-reader__outline-item'
                 disabled={node.disabled}
                 aria-current={isActive ? 'location' : undefined}
@@ -137,7 +142,7 @@ function OutlineItems({
                 onClick={() => onNavigate(node)}
               >
                 {node.label}
-              </button>
+              </Button>
             </div>
             {hasChildren && !isCollapsed && (
               <OutlineItems

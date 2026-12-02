@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import type {
-  ReaderBookmark,
   ReaderData,
+  ReaderLayoutReadingProgress,
   ReaderTextReadingProgress
 } from '../../types/readerData'
+import { normalizePdfLayoutZoom } from '../../readingProgress'
 
 export type ProgressSave<T> = ((progress: T) => void) & { flush: () => void }
 
@@ -12,9 +13,12 @@ const positionKey = (value: unknown): string => {
   if (!value || typeof value !== 'object') return ''
   const v = value as Record<string, unknown>
   const anchor = (v.anchor ?? v) as Record<string, unknown>
-  return 'offset' in anchor
-    ? `${anchor.pageNumber}:${anchor.textId}:${anchor.offset}`
-    : `${v.pageNumber ?? v.currentPageNumber}:${v.verticalPercentage ?? 0}`
+  const key =
+    'offset' in anchor
+      ? `${anchor.pageNumber}:${anchor.textId}:${anchor.offset}`
+      : `${v.pageNumber ?? v.currentPageNumber}:${v.verticalPercentage ?? 0}`
+  const zoom = normalizePdfLayoutZoom(v.pdfZoom)
+  return zoom ? `${key}:${zoom.scale}:${zoom.baseline}` : key
 }
 
 const SAVE_DEBOUNCE_MS = 100
@@ -23,7 +27,7 @@ const SAVE_MAX_WAIT_MS = 1000
 type ReadingProgressField = 'layoutReadingProgress' | 'textReadingProgress'
 
 type ReadingProgressByField = {
-  readonly layoutReadingProgress: ReaderBookmark
+  readonly layoutReadingProgress: ReaderLayoutReadingProgress
   readonly textReadingProgress: ReaderTextReadingProgress
 }
 
@@ -156,7 +160,7 @@ export const useLayoutReadingProgressSave = (
   resetKey: unknown,
   data: ReaderData | undefined,
   onDataChange: ((nextData: ReaderData) => void) | undefined
-): ProgressSave<ReaderBookmark> =>
+): ProgressSave<ReaderLayoutReadingProgress> =>
   useReadingProgressSave('layoutReadingProgress', {
     data,
     onDataChange,

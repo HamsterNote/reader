@@ -1,4 +1,4 @@
-import { CommentPanel } from '../../demo/CommentPanel'
+import { CommentPanel } from './LegacyCommentPanel'
 import { createNativeCommentController } from '../../src/nativePdf/commentController'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState, type ReactNode } from 'react'

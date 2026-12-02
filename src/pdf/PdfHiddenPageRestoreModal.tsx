@@ -1,3 +1,4 @@
+import { Button, Icon } from '@hamster-note/components'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { HiddenPageGroup } from './hiddenPages'
@@ -27,13 +28,16 @@ export function PdfHiddenPageRestoreModal({
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
   const dialogRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const closeRef = useRef<HTMLButtonElement>(null)
   const previews = usePdfPreviews(document, true, bodyBusy, releasePage)
   const pages = groups.flatMap((group) => group.pages)
   const allSelected = pages.length > 0 && selected.size === pages.length
 
   useEffect(() => {
-    closeRef.current?.focus()
+    dialogRef.current
+      ?.querySelector<HTMLButtonElement>(
+        '.hamster-reader__pdf-hidden-modal-close'
+      )
+      ?.focus()
     scrollIntoViewIfAttached(
       listRef.current?.querySelector(
         `[data-hidden-group-start="${initialGroupStart}"]`
@@ -123,19 +127,21 @@ export function PdfHiddenPageRestoreModal({
         tabIndex={-1}
         aria-modal='true'
         aria-labelledby='pdf-hidden-pages-title'
-        className='hamster-reader__pdf-hidden-modal'
+        className='hamster-reader__pdf-hidden-modal hn-theme'
+        data-mode='light'
       >
         <div className='hamster-reader__pdf-hidden-modal-header'>
           <h2 id='pdf-hidden-pages-title'>恢复隐藏页</h2>
-          <button
-            ref={closeRef}
+          <Button
             type='button'
+            size='small'
+            variant='ghost'
             className='hamster-reader__pdf-hidden-modal-close'
             aria-label='关闭隐藏页恢复'
             onClick={onClose}
           >
-            ×
-          </button>
+            <Icon name='close' />
+          </Button>
         </div>
         <div ref={listRef} className='hamster-reader__pdf-hidden-modal-list'>
           {groups.map((group) => (
@@ -185,13 +191,14 @@ export function PdfHiddenPageRestoreModal({
                         )}
                       </button>
                       {previews.errors.has(pageNumber) && (
-                        <button
+                        <Button
                           type='button'
+                          size='small'
                           className='hamster-reader__pdf-hidden-preview-retry'
                           onClick={() => previews.retryPage(pageNumber)}
                         >
                           第 {pageNumber} 页预览失败，重试
-                        </button>
+                        </Button>
                       )}
                     </div>
                   )
@@ -201,7 +208,7 @@ export function PdfHiddenPageRestoreModal({
           ))}
         </div>
         <div className='hamster-reader__pdf-hidden-modal-footer'>
-          <button
+          <Button
             type='button'
             className='hamster-reader__pdf-hidden-modal-select-all'
             onClick={() =>
@@ -209,20 +216,20 @@ export function PdfHiddenPageRestoreModal({
             }
           >
             {allSelected ? '取消全选' : '全选'}
-          </button>
-          <button type='button' onClick={onClose}>
+          </Button>
+          <Button type='button' onClick={onClose}>
             取消
-          </button>
-          <button
+          </Button>
+          <Button
             type='button'
-            className='hamster-reader__pdf-hidden-modal-confirm'
+            variant='primary'
             disabled={selected.size === 0}
             onClick={() =>
               onConfirm([...selected].sort((left, right) => left - right))
             }
           >
             恢复 {selected.size} 页
-          </button>
+          </Button>
         </div>
       </div>
     </div>,

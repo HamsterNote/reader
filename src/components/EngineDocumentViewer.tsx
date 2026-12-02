@@ -1,6 +1,8 @@
+import { Button } from '@hamster-note/components'
 import { legacyVirtualPaperProgress } from '../pdf/legacyVirtualPaperProgress'
 import { getSelectionGroup } from './selection/selectionGroups'
 import {
+  normalizePdfLayoutZoom,
   resolveReadingProgress,
   type ReadingPosition
 } from '../readingProgress'
@@ -32,6 +34,8 @@ import type { ReaderEngineSource } from '../types/engineSource'
 import type { ReaderRenderMode } from '../types/readerOptions'
 import type {
   ReaderBookmark,
+  ReaderLayoutReadingProgress,
+  ReaderPdfLayoutZoom,
   ReaderTextReadingProgress
 } from '../types/readerData'
 import type { SerializedPdfSelection } from '../pdf/pdfSelectionSerializer'
@@ -83,13 +87,19 @@ import { RangeMagnifierProvider } from './IntermediateDocumentViewer/RangeMagnif
 import { usePositionTransaction } from './reading/usePositionTransaction'
 import { observePdfPositionInput } from './reading/observePdfPositionInput'
 
+function getLayoutProgressKey(position: ReaderLayoutReadingProgress) {
+  const key = getBookmarkKey(position)
+  const zoom = normalizePdfLayoutZoom(position.pdfZoom)
+  return zoom ? `${key}:${zoom.scale}:${zoom.baseline}` : key
+}
+
 type Props = IntermediateDocumentViewerProps & {
   readonly onEngineReady?: () => void
   readonly onEngineError?: (error: Error) => void
   readonly onEngineDisposal?: (completion: Promise<void>) => void
   readonly enginePopoverContext?: Pick<
     DefaultPopoverContext,
-    'onHighlightColorChange' | 'onCommentHighlight'
+    'onHighlightColorChange' | 'onCommentSelection' | 'onCommentHighlight'
   >
   readonly engineDarkMode?: boolean
   readonly engineSource?: ReaderEngineSource
@@ -566,6 +576,23 @@ export function EngineDocumentViewer(props: Props) {
       beginPositionChange()
     previousViewport.current = { owner: positionOwner, key: viewportKey }
   }, [positionOwner, viewportKey, beginPositionChange])
+  const zoomCommand = useRef({
+    owner: positionOwner,
+    revision: props.nativeLayoutZoomRevision
+  })
+  useLayoutEffect(() => {
+    const previous = zoomCommand.current
+    zoomCommand.current = {
+      owner: positionOwner,
+      revision: props.nativeLayoutZoomRevision
+    }
+    if (
+      pdfTouch &&
+      previous.owner === positionOwner &&
+      previous.revision !== props.nativeLayoutZoomRevision
+    )
+      progressEnabled.current = true
+  }, [pdfTouch, positionOwner, props.nativeLayoutZoomRevision])
   useEffect(() => {
     if (!rootElement || source?.format !== 'pdf') return
     // Native capture runs before PDF portal/drag listeners can stop the event.
@@ -598,6 +625,10 @@ export function EngineDocumentViewer(props: Props) {
   // The file owner also supplies uncontrolled content after a source reset.
   const sharedPresent = sharedHistoryPresent(sharedHistory)
   const ranges = props.ranges ?? sharedPresent?.ranges ?? internalRanges
+  const { onCommentRangesChange } = props
+  useLayoutEffect(() => {
+    onCommentRangesChange?.(ranges)
+  }, [onCommentRangesChange, ranges])
   const rects = props.rects ?? sharedPresent?.rects ?? internalRects
   const selected = controlledSelection(props.selectedRangeId, internalSelected)
   const selectedRect = controlledSelection(props.selectedRectId, internalRectId)
@@ -918,7 +949,7 @@ export function EngineDocumentViewer(props: Props) {
     const result = pdf.current?.captureReadingPosition()
     return result?.status === 'ready' ? result.position : undefined
   }
-  const emittedLayoutPositions = useRef(new Set<string>())
+  const emittedLayoutPositions = useRef(new Map<string, string>())
   // A controlled host can return the same emitted object more than once (e.g.
   // a debounced save crossing crop reflow). A consumed key alone loses that
   // provenance and turns the second echo into an explicit bookmark navigation.
@@ -959,11 +990,14 @@ export function EngineDocumentViewer(props: Props) {
               })
         })
       else {
-        emittedLayoutPositions.current.add(getBookmarkKey(position))
+        emittedLayoutPositions.current.set(
+          getLayoutProgressKey(position),
+          getBookmarkKey(position)
+        )
         emittedLayoutBookmarks.current.add(position)
         if (emittedLayoutPositions.current.size > 32)
           emittedLayoutPositions.current.delete(
-            emittedLayoutPositions.current.values().next().value!
+            emittedLayoutPositions.current.keys().next().value!
           )
         latest.current.onLayoutReadingProgressChange?.(position)
       }
@@ -1002,7 +1036,11 @@ export function EngineDocumentViewer(props: Props) {
       emittedLayoutBookmarks.current = new WeakSet()
     }
   }, [positionOwner])
-  const navigateBookmark = (bookmark: ReaderBookmark, publish = true) => {
+  const navigateBookmark = (
+    bookmark: ReaderBookmark,
+    publish = true,
+    pdfZoom?: ReaderPdfLayoutZoom
+  ) => {
     if (epub.current) {
       return epub.current.goToPosition(bookmark)
     }
@@ -1013,7 +1051,10 @@ export function EngineDocumentViewer(props: Props) {
     // Restore may run before pagesinit/crop settles, so it waits for the real
     // page view; user navigation keeps the immediate "unavailable" rejection.
     const navigation = publish
-      ? target.scrollToAnchor(bookmark, { preserveOnFailure: true })
+      ? target.scrollToAnchor(bookmark, {
+          preserveOnFailure: true,
+          ...(pdfZoom && { pdfZoom })
+        })
       : target.scrollToAnchorForRestore(bookmark, { preserveOnFailure: false })
     return navigation
       .then(() => {
@@ -1043,16 +1084,25 @@ export function EngineDocumentViewer(props: Props) {
     )
       return
     lastLayoutRequest.current = target
-    const emitted = emittedLayoutPositions.current.delete(
-      getBookmarkKey(target)
-    )
+    const zoom = normalizePdfLayoutZoom(target.pdfZoom)
+    const key = getLayoutProgressKey(target)
+    const echoes = emittedLayoutPositions.current
+    // Older hosts can echo the anchor after stripping the optional zoom.
+    const echoedKey = zoom
+      ? key
+      : [...echoes].find(([, anchorKey]) => anchorKey === key)?.[0]
+    const emitted = echoedKey !== undefined && echoes.delete(echoedKey)
     if (emitted || emittedLayoutBookmarks.current.has(target)) {
       emittedLayoutBookmarks.current.add(target)
       return
     }
     const actual = capturePdfPosition()
-    if (!actual || getBookmarkKey(actual) !== getBookmarkKey(target))
-      navigateBookmark(target)?.catch(() => undefined)
+    const matches =
+      actual &&
+      (zoom
+        ? getLayoutProgressKey(actual) === getLayoutProgressKey(target)
+        : getBookmarkKey(actual) === getBookmarkKey(target))
+    if (!matches) navigateBookmark(target, true, zoom)?.catch(() => undefined)
     else beginPositionChange()
   }, [props.layoutReadingProgress, pdfDocument])
   const legacyProgress = async (current: Props) => {
@@ -2074,6 +2124,7 @@ export function EngineDocumentViewer(props: Props) {
                 : props.scale
             }
             defaultScale={props.defaultScale}
+            restoredZoom={props.layoutReadingProgress?.pdfZoom}
             scaleRevision={props.nativeLayoutZoomRevision}
             fitWidth={props.nativeLayoutZoom === 'fit-width'}
             ranges={ranges}
@@ -2182,7 +2233,8 @@ export function EngineDocumentViewer(props: Props) {
         {error && (
           <div role='alert' className='hamster-reader__engine-error'>
             <p>{error}</p>
-            <button
+            <Button
+              size='small'
               type='button'
               onClick={() => {
                 setError(null)
@@ -2190,7 +2242,7 @@ export function EngineDocumentViewer(props: Props) {
               }}
             >
               重试
-            </button>
+            </Button>
           </div>
         )}
         <PageBrowser
@@ -2240,6 +2292,7 @@ export function EngineDocumentViewer(props: Props) {
               navigate(pageNumberOf(rectangle.selectionId))
           }}
           commentCountByRangeId={commentCounts(props)}
+          onOpenHighlightComments={props.onOpenHighlightComments}
           commentCountByRectId={props.commentCountByRectId}
           bookmarks={props.bookmarks}
           onToggleBookmark={bookmarkToggleHandler()}

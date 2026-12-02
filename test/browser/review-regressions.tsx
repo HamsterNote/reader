@@ -1,8 +1,13 @@
 import { createRef, useCallback, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { IntermediatePage, TextDir } from '@hamster-note/types'
+import {
+  IntermediateDocument,
+  IntermediatePage,
+  TextDir
+} from '@hamster-note/types'
 import { Reader } from '../../src/components/Reader'
+import { ReadingProgress } from '../../src/components/IntermediateDocumentViewer/ReadingProgress'
 import { openReaderDocument } from '../../src/host/openReaderDocument'
 import { configurePdfJsWorker } from '../../src/pdf/pdfjsRuntime'
 import { PDFPageView } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -12,6 +17,7 @@ import type {
   ReaderSelectionRef
 } from '../../src/types/selection'
 import type { ReaderSelectedTextSegment } from '../../src/components/selection/selectionPayloadSerializer'
+import { createReaderCommentStorage } from '../../src/storage/commentStorage'
 import '../../src/styles/index.scss'
 
 configurePdfJsWorker(`${location.origin}/pdfjs-worker/pdf.worker.min.mjs`)
@@ -63,6 +69,9 @@ const state = {
   positions: [] as number[],
   errors: [] as string[]
 }
+const deletions = { bookmarks: [] as string[], ranges: [] as string[] }
+let finishOcr = () => {}
+let finishPreview = () => {}
 function render() {
   flushSync(() =>
     root.render(
@@ -76,6 +85,95 @@ const api = {
   PDFPageView,
   state,
   selection,
+  deletions,
+  async openDeletionCases(bytes: number[], ranges: ReaderSelectionRange[]) {
+    deletions.bookmarks = []
+    deletions.ranges = []
+    await api.open('pdf', bytes, {
+      ranges,
+      bookmarks: [
+        { pageNumber: 1, textId: 'first', text: 'First bookmark', offset: 0 },
+        { pageNumber: 2, textId: 'second', text: 'Second bookmark', offset: 0 }
+      ],
+      onRemoveRange: (id) => {
+        deletions.ranges.push(id)
+        api.update({ ranges: props.ranges?.filter((range) => range.id !== id) })
+      },
+      onToggleBookmark: (bookmark) => {
+        if (!('text' in bookmark)) return
+        deletions.bookmarks.push(bookmark.text)
+        api.update({
+          bookmarks: props.bookmarks?.filter(
+            (item) => !('textId' in item) || item.textId !== bookmark.textId
+          )
+        })
+      }
+    })
+  },
+  async openLayoutLoading(bytes: number[], png: string) {
+    await api.open('pdf', bytes)
+    const recognize = props.extraOCR!
+    const pending = new Promise<void>((resolve) => {
+      finishOcr = resolve
+    })
+    api.update({
+      engineSource: undefined,
+      document: IntermediateDocument.parse({
+        id: 'layout-scan',
+        title: 'Layout scan',
+        pages: [1, 2].map((number) => ({
+          id: `scan-${number}`,
+          number,
+          width: 400,
+          height: 300,
+          thumbnail: {
+            id: `scan-image-${number}`,
+            src: png,
+            polygon: [
+              [0, 0],
+              [400, 0],
+              [400, 300],
+              [0, 300]
+            ],
+            opacity: 1
+          }
+        }))
+      }),
+      ocr: { enabled: true, pages: [1] },
+      extraOCR: async (...args) => {
+        await pending
+        return recognize(...args)
+      }
+    })
+  },
+  finishOcr() {
+    finishOcr()
+  },
+  openProgressLoading(png: string) {
+    function ProgressFixture() {
+      const [image, setImage] = useState<string>()
+      finishPreview = () => setImage(png)
+      return (
+        <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
+          <ReadingProgress
+            mode='layout'
+            previewEnabled
+            pageNumbers={[1, 2]}
+            currentPageNumber={1}
+            isMoving={false}
+            onSeekPage={() => {}}
+            ranges={[]}
+            baseImagesByPageNumber={image ? new Map([[2, image]]) : new Map()}
+            pageSizesByPageNumber={new Map([[2, { width: 400, height: 300 }]])}
+          />
+        </div>
+      )
+    }
+    flushSync(() => root.render(<ProgressFixture />))
+  },
+  finishPreview() {
+    finishPreview()
+  },
   get document() {
     return props.document
   },
@@ -221,6 +319,19 @@ const api = {
   update(next: Props) {
     props = { ...props, ...next }
     render()
+  },
+  async enableComments(key: string) {
+    const store = createReaderCommentStorage({
+      read: () => localStorage.getItem(key),
+      write: (value) => localStorage.setItem(key, value)
+    })
+    api.update({
+      comments: await store.load(),
+      onCommentsChange: async (comments) => {
+        await store.save(comments)
+        api.update({ comments })
+      }
+    })
   }
 }
 declare global {

@@ -1,3 +1,7 @@
+.hamster-reader.hn-theme {
+  display: block;
+}
+
 .hamster-reader {
   display: block;
   position: relative;
@@ -5,20 +9,14 @@
     -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu,
     Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
 
-  &__bottom-bar-color {
+  &__bottom-bar-color.hn-button {
     flex-shrink: 0;
     width: 20px;
     height: 20px;
     padding: 0;
     border: 2px solid transparent;
     border-radius: 50%;
-    appearance: none;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: none;
-      box-shadow: var(--hn-focus-ring);
-    }
+    min-height: 20px;
   }
 
   &__file-surface > .hamster-reader {
@@ -27,8 +25,12 @@
   }
 
   &__shared-toolbar button[aria-pressed='true'] {
-    background: var(--hn-color-accent, #7163d9);
-    color: white;
+    // Keep the selected state above the toolbar's hover and active colors.
+    &,
+    &:is(:hover, :active):enabled {
+      background-color: var(--hn-color-accent);
+      color: var(--hn-color-on-semantic);
+    }
   }
 
   &__shared-toolbar--pagination[data-toolbar-edge='bottom'] {
@@ -158,30 +160,6 @@
 
   &__highlight-comment-button {
     min-height: 32px;
-    padding: 6px 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    background: #fff;
-    color: #334155;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-
-    &:hover:not(:disabled) {
-      border-color: #94a3b8;
-      background: #f8fafc;
-    }
-
-    &:focus-visible {
-      outline: 2px solid #2563eb;
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      cursor: wait;
-      opacity: 0.55;
-    }
   }
 
   // Range handle magnifier is portaled directly into the reader viewport,
@@ -508,26 +486,7 @@
 
   // Upload another button
   &__upload-another {
-    padding: 8px 16px;
-    font-size: 14px;
-    font-weight: 500;
-    color: #3b82f6;
-    background-color: #eff6ff;
-    border: 1px solid #dbeafe;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.2s ease;
     white-space: nowrap;
-
-    &:hover {
-      background-color: #dbeafe;
-      border-color: #bfdbfe;
-    }
-
-    &:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
-    }
   }
 
   // Intermediate document viewer
@@ -588,9 +547,10 @@
     width: min(240px, 78vw);
     flex-direction: column;
     box-sizing: border-box;
-    color: #111827;
-    background: #f9fafb;
-    border-right: 1px solid #e5e7eb;
+    color: var(--hn-color-text);
+    background: var(--hn-color-surface-hover);
+    border-right: 1px solid var(--hn-color-border);
+    border-radius: 0 12px 12px 0;
     box-shadow: 12px 0 32px rgba(17, 24, 39, 0.12);
     opacity: 0;
     visibility: hidden;
@@ -619,6 +579,175 @@
     }
   }
 
+  &__page-browser#{&}__comment-sidebar {
+    inset: var(--reader-comment-panel-top, 0px) 0
+      var(--reader-comment-panel-bottom, 0px) auto;
+    border-inline-start: 1px solid var(--hn-color-border);
+    border-right: 0;
+    border-radius: 12px 0 0 12px;
+    box-shadow: -12px 0 32px rgba(17, 24, 39, 0.12);
+    transform: translateX(100%);
+
+    &.hamster-reader__page-browser--open {
+      transform: translateX(var(--hamster-reader-page-browser-drag-x, 0px));
+    }
+  }
+
+  &__comment-toggle {
+    position: absolute;
+    top: calc(var(--reader-comment-panel-top, 0px) + 8px);
+    right: 36px;
+    z-index: 12;
+    display: grid;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    color: var(--hn-color-text);
+    background: var(--hn-color-surface-hover);
+    border: 1px solid var(--hn-color-border);
+    border-radius: 8px;
+    cursor: pointer;
+
+    &[hidden] {
+      display: none;
+    }
+
+    svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  &__comment-sidebar,
+  &__comment-toggle {
+    :focus-visible,
+    &:focus-visible {
+      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
+      outline-offset: -2px;
+    }
+  }
+
+  &__comment-sidebar {
+    overflow: hidden;
+    font-size: 13px;
+    contain: inline-size;
+  }
+
+  &__comment-threads {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 12px 12px;
+    overflow: auto;
+    overscroll-behavior: contain;
+
+    ol {
+      display: grid;
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    ol ol {
+      margin: 8px 0 0 min(12px, max(0px, 100% - 145px));
+      padding-left: 6px;
+      border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    }
+  }
+
+  &__comment-entry {
+    padding: 8px;
+    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+
+    p {
+      margin: 0 0 8px;
+      white-space: pre-wrap;
+    }
+  }
+
+  &__comment-composer {
+    padding: 10px 12px 12px;
+    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+
+    label {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      gap: 6px;
+    }
+
+    textarea {
+      grid-column: 1 / -1;
+      box-sizing: border-box;
+      width: 100%;
+      max-height: 24dvh;
+      margin-bottom: 8px;
+      padding: 6px;
+      color: inherit;
+      background: transparent;
+      border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+      border-radius: 6px;
+      font: inherit;
+      resize: vertical;
+    }
+  }
+
+  &__comment-context,
+  &__comment-chip {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__comment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+
+    button {
+      min-width: 0;
+      min-height: 28px;
+      padding: 2px 6px;
+      color: inherit;
+      background: color-mix(in srgb, currentColor 6%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+      border-radius: 6px;
+      font: inherit;
+      cursor: pointer;
+
+      &:hover:not(:disabled) {
+        border-color: var(--hamster-reader-theme-color, #2563eb);
+      }
+
+      &:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+    }
+
+    & + & {
+      margin-top: 6px;
+    }
+  }
+
+  &__comment-error {
+    margin: 0;
+    padding: 6px 12px;
+    color: #b91c1c;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 500px) {
+    &:has(&__comment-sidebar.hamster-reader__page-browser--open)
+      nav.hamster-reader__page-browser--open {
+      visibility: hidden;
+      pointer-events: none;
+    }
+  }
+
   // ---- Tab switcher (跑道型 / track-shaped pill) ----
   // 外层 shell: padding 4px, border-radius 18px (= 14 + 4, 同心圆弧)
   // 内层 tab: border-radius 14px, 激活态实心主题色背景 + 白字
@@ -632,33 +761,19 @@
   }
 
   &__page-browser-title {
-    color: #374151;
+    color: var(--hn-color-text);
     font-size: 13px;
     font-weight: 700;
   }
 
-  &__page-browser-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+  &__page-browser-toolbar &__page-browser-close {
     width: 32px;
     height: 32px;
     padding: 0;
-    color: #4b5563;
-    background: transparent;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 24px;
-    line-height: 1;
 
-    &:hover {
-      background: #e5e7eb;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+    .hn-icon {
+      width: 18px;
+      height: 18px;
     }
   }
 
@@ -672,7 +787,7 @@
     background: color-mix(
       in srgb,
       var(--hamster-reader-theme-color, #2563eb) 12%,
-      #ffffff
+      var(--hn-color-surface)
     );
   }
 
@@ -696,19 +811,19 @@
     color: color-mix(
       in srgb,
       var(--hamster-reader-theme-color, #2563eb) 88%,
-      #111827
+      var(--hn-color-text)
     );
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     &--active {
       background: var(--hamster-reader-theme-color, #2563eb);
-      color: #ffffff;
+      color: var(--hn-color-on-semantic);
     }
 
     &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+      outline: none;
+      box-shadow: var(--hn-focus-ring);
     }
   }
 
@@ -740,6 +855,7 @@
     button {
       padding: 6px 0;
       color: inherit;
+      justify-content: flex-start;
       text-align: left;
       background: transparent;
       border: 0;
@@ -781,12 +897,12 @@
   &__page-browser-header {
     flex: 0 0 auto;
     padding: 16px 18px 12px;
-    color: #374151;
+    color: var(--hn-color-text);
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    border-bottom: 1px solid #e5e7eb;
+    border-bottom: 1px solid var(--hn-color-border);
   }
 
   &__page-browser-list {
@@ -806,7 +922,7 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    color: #4b5563;
+    color: var(--hn-color-text-muted);
     background: transparent;
     border: 0;
     cursor: pointer;
@@ -827,7 +943,7 @@
     }
   }
 
-  &__bookmark-toggle {
+  &__bookmark-toggle.hn-button {
     z-index: 1;
     display: inline-flex;
     align-items: center;
@@ -835,24 +951,24 @@
     width: 30px;
     height: 30px;
     padding: 0;
-    color: #6b7280;
+    color: var(--hn-color-text-muted);
     background: rgba(255, 255, 255, 0.94);
-    border: 1px solid #d1d5db;
-    border-radius: 6px;
+    border: 1px solid var(--hn-color-border);
+    border-radius: var(--hn-radius-md);
     cursor: pointer;
     transition:
       color 160ms ease,
       border-color 160ms ease,
       background-color 160ms ease;
 
-    &--overlay {
+    &.hamster-reader__bookmark-toggle--overlay {
       position: absolute;
       top: 8px;
       right: 8px;
       box-shadow: 0 2px 8px rgba(17, 24, 39, 0.12);
     }
 
-    &--inline {
+    &.hamster-reader__bookmark-toggle--inline {
       flex: 0 0 auto;
     }
 
@@ -862,7 +978,7 @@
       background: color-mix(
         in srgb,
         var(--hamster-reader-theme-color, #2563eb) 10%,
-        #ffffff
+        var(--hn-color-surface)
       );
     }
 
@@ -872,8 +988,8 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+      outline: none;
+      box-shadow: var(--hn-focus-ring);
     }
 
     &:disabled {
@@ -898,30 +1014,14 @@
   }
 
   &__bookmark-add {
+    --hn-color-accent: var(--hamster-reader-theme-color, #2563eb);
+    --hn-color-accent-hover: color-mix(
+      in srgb,
+      var(--hn-color-accent) 88%,
+      var(--hn-color-text)
+    );
     width: 100%;
     margin: 0 0 12px;
-    padding: 8px 10px;
-    color: #ffffff;
-    background: var(--hamster-reader-theme-color, #2563eb);
-    border: 1px solid var(--hamster-reader-theme-color, #2563eb);
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-
-    &:hover:not(:disabled) {
-      filter: brightness(0.94);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.5;
-    }
   }
 
   &__bookmark-item {
@@ -930,10 +1030,10 @@
     gap: 8px;
     margin: 0 0 8px;
     padding: 8px 10px;
-    color: #374151;
-    background: #ffffff;
-    border: 1px solid #e5e7eb;
-    border-radius: 6px;
+    color: var(--hn-color-text);
+    background: var(--hn-color-surface);
+    border: 1px solid var(--hn-color-border);
+    border-radius: var(--hn-radius-md);
     transition:
       border-color 160ms ease,
       background-color 160ms ease;
@@ -943,17 +1043,21 @@
     }
 
     &:hover {
-      border-color: #9ca3af;
-      background: #f9fafb;
+      border-color: var(--hn-color-border-strong);
+      background: var(--hn-color-surface-hover);
     }
   }
 
-  &__bookmark-link {
+  &__bookmark-link.hn-button {
+    justify-content: flex-start;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     padding: 0;
-    color: #374151;
+    color: var(--hn-color-text);
     background: transparent;
     border: 0;
     cursor: pointer;
@@ -964,8 +1068,8 @@
       background-color 160ms ease;
 
     &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+      outline: none;
+      box-shadow: var(--hn-focus-ring);
     }
 
     &:disabled {
@@ -973,13 +1077,13 @@
       opacity: 0.5;
     }
 
-    &--active,
-    &--active:hover {
+    &.hamster-reader__bookmark-link--active,
+    &.hamster-reader__bookmark-link--active:hover {
       border-color: var(--hamster-reader-theme-color, #2563eb);
       background: color-mix(
         in srgb,
         var(--hamster-reader-theme-color, #2563eb) 8%,
-        #ffffff
+        var(--hn-color-surface)
       );
     }
 
@@ -1011,8 +1115,8 @@
     position: relative;
     display: block;
     overflow: hidden;
-    background: #ffffff;
-    border: 1px solid #d1d5db;
+    background: var(--hn-color-surface);
+    border: 1px solid var(--hn-color-border);
     box-shadow: 0 2px 8px rgba(17, 24, 39, 0.08);
     transition:
       border-color 160ms ease,
@@ -1020,7 +1124,7 @@
   }
 
   &__page-browser-item:hover &__page-browser-preview {
-    border-color: #9ca3af;
+    border-color: var(--hn-color-border-strong);
     box-shadow: 0 4px 14px rgba(17, 24, 39, 0.14);
   }
 
@@ -1065,7 +1169,7 @@
   &__highlight-empty {
     margin: 0;
     padding: 24px 12px;
-    color: #6b7280;
+    color: var(--hn-color-text-muted);
     font-size: 13px;
     text-align: center;
   }
@@ -1076,10 +1180,10 @@
     gap: 8px;
     margin: 0 0 8px;
     padding: 8px 10px;
-    color: #374151;
-    background: #ffffff;
-    border: 1px solid #e5e7eb;
-    border-radius: 6px;
+    color: var(--hn-color-text);
+    background: var(--hn-color-surface);
+    border: 1px solid var(--hn-color-border);
+    border-radius: var(--hn-radius-md);
     cursor: pointer;
     text-align: left;
     transition:
@@ -1091,13 +1195,13 @@
     }
 
     &:hover {
-      border-color: #9ca3af;
-      background: #f9fafb;
+      border-color: var(--hn-color-border-strong);
+      background: var(--hn-color-surface-hover);
     }
 
     &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+      outline: none;
+      box-shadow: var(--hn-focus-ring);
     }
   }
 
@@ -1106,7 +1210,7 @@
     background: color-mix(
       in srgb,
       var(--hamster-reader-theme-color, #2563eb) 8%,
-      #ffffff
+      var(--hn-color-surface)
     );
   }
 
@@ -1114,12 +1218,12 @@
     background: color-mix(
       in srgb,
       var(--hamster-reader-highlight-color) 15%,
-      #ffffff
+      var(--hn-color-surface)
     );
     border-color: color-mix(
       in srgb,
       var(--hamster-reader-highlight-color) 30%,
-      #ffffff
+      var(--hn-color-surface)
     );
   }
 
@@ -1149,13 +1253,14 @@
     background: color-mix(
       in srgb,
       var(--hamster-reader-theme-color, #2563eb) 15%,
-      #ffffff
+      var(--hn-color-surface)
     );
     color: var(--hamster-reader-theme-color, #2563eb);
     font-size: 11px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1;
+    border: 0;
 
     svg {
       width: 12px;
@@ -1164,12 +1269,23 @@
     }
   }
 
+  button#{&}__highlight-comment-badge {
+    min-height: 28px;
+    min-width: 30px;
+    justify-content: center;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
+    }
+  }
+
   &__highlight-comment-count {
     min-width: 8px;
     text-align: center;
   }
 
-  &__highlight-content {
+  &__highlight-content.hn-button {
     flex: 1 1 0;
     min-width: 0;
     display: flex;
@@ -1189,44 +1305,16 @@
     overflow: hidden;
   }
 
-  &__highlight-delete,
-  &__bookmark-delete {
+  &__highlight-delete.hn-button,
+  &__bookmark-delete.hn-button {
     flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     padding: 0;
-    color: #6b7280;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    cursor: pointer;
-    transition:
-      color 160ms ease,
-      border-color 160ms ease,
-      background-color 160ms ease;
 
     svg {
       width: 16px;
       height: 16px;
-    }
-
-    &:hover {
-      color: #ef4444;
-      background: #fef2f2;
-      border-color: #fecaca;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      opacity: 0.5;
-      cursor: default;
     }
   }
 
@@ -1257,8 +1345,8 @@
       background-color 160ms ease;
 
     &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: 2px;
+      outline: none;
+      box-shadow: var(--hn-focus-ring);
     }
   }
 
@@ -1274,13 +1362,13 @@
   }
 
   &__delete-confirm-no {
-    color: #6b7280;
-    background: #f9fafb;
-    border-color: #e5e7eb;
+    color: var(--hn-color-text-muted);
+    background: var(--hn-color-surface-hover);
+    border-color: var(--hn-color-border);
 
     &:hover {
       background: #f3f4f6;
-      border-color: #d1d5db;
+      border-color: var(--hn-color-border);
     }
   }
 
@@ -1515,9 +1603,9 @@
     width: 104px;
     aspect-ratio: 3 / 4;
     overflow: hidden;
-    border: 1px solid rgb(148 163 184 / 65%);
-    border-radius: 4px;
-    background: #f8fafc;
+    border: 1px solid var(--hn-color-border);
+    border-radius: var(--hn-radius-md);
+    background: var(--hn-color-surface);
     box-shadow: 0 6px 18px rgb(15 23 42 / 20%);
 
     img {
@@ -1907,6 +1995,21 @@
     box-shadow: 12px 0 32px rgba(0, 0, 0, 0.32);
   }
 
+  .hamster-reader__page-browser.hamster-reader__comment-sidebar {
+    border-left-color: #334155;
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.32);
+  }
+
+  .hamster-reader__comment-toggle {
+    color: #e2e8f0;
+    background: #0f172a;
+    border-color: #334155;
+  }
+
+  .hamster-reader__comment-error {
+    color: #fca5a5;
+  }
+
   .hamster-reader__page-browser-title,
   .hamster-reader__page-browser-header,
   .hamster-reader__page-browser-item,
@@ -1918,16 +2021,6 @@
 
   .hamster-reader__page-browser-header {
     border-bottom-color: #334155;
-  }
-
-  .hamster-reader__page-browser-close,
-  .hamster-reader__highlight-delete,
-  .hamster-reader__bookmark-delete {
-    color: #cbd5e1;
-
-    &:hover {
-      background: #334155;
-    }
   }
 
   .hamster-reader__page-browser-tabs {
@@ -2009,13 +2102,6 @@
       var(--hamster-reader-theme-color, #2563eb) 28%,
       #1e293b
     );
-  }
-
-  .hamster-reader__highlight-delete:hover,
-  .hamster-reader__bookmark-delete:hover {
-    color: #fecaca;
-    background: rgba(239, 68, 68, 0.2);
-    border-color: #ef4444;
   }
 
   .hamster-reader__delete-confirm-yes {
@@ -2156,6 +2242,10 @@
     display: flex;
     flex-direction: column;
 
+    &.hn-theme {
+      display: flex;
+    }
+
     &__upload-zone {
       flex: 1;
       height: 100%;
@@ -2248,15 +2338,6 @@
 // 视觉参考：@hamster-note/notes 的 .hn-note-popover 系列
 // （src/lib/styles.css lines 523-596）—— 暗色背景、圆角按钮、淡入动画。
 .hamster-reader-popover {
-  --hamster-reader-popover-surface: #1e293b;
-  --hamster-reader-popover-text: #e2e8f0;
-  --hamster-reader-popover-hover-surface: rgba(255, 255, 255, 0.14);
-  --hamster-reader-popover-hover-text: #ffffff;
-  --hamster-reader-popover-border: #475569;
-  --hamster-reader-popover-danger: #fca5a5;
-  --hamster-reader-popover-danger-hover: #ef4444;
-  --hamster-reader-popover-danger-surface: rgba(239, 68, 68, 0.2);
-
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -2267,22 +2348,13 @@
   padding: 4px;
   overflow-x: auto;
   border: 0;
-  border-radius: 10px;
-  background: var(--hamster-reader-popover-surface);
+  border-radius: var(--hn-radius-md);
+  background: var(--hn-color-surface);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
   animation: hamster-reader-popover-in 0.12s ease;
 
-  &--light {
-    --hamster-reader-popover-surface: #ffffff;
-    --hamster-reader-popover-text: #334155;
-    --hamster-reader-popover-hover-surface: #f1f5f9;
-    --hamster-reader-popover-hover-text: #0f172a;
-    --hamster-reader-popover-border: #cbd5e1;
-    --hamster-reader-popover-danger: #dc2626;
-    --hamster-reader-popover-danger-hover: #b91c1c;
-    --hamster-reader-popover-danger-surface: #fee2e2;
-
-    border: 1px solid var(--hamster-reader-popover-border);
+  &.hn-theme {
+    display: flex;
   }
 
   // 淡入动画
@@ -2296,40 +2368,13 @@
   }
 }
 
+.hamster-reader-popover--light {
+  border: 1px solid var(--hn-color-border);
+}
+
 // Popover 内的按钮（高亮 / 删除）
 .hamster-reader-popover-btn {
-  display: inline-flex;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 0.55rem;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--hamster-reader-popover-text);
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-
-  &:hover {
-    background: var(--hamster-reader-popover-hover-surface);
-    color: var(--hamster-reader-popover-hover-text);
-  }
-
-  // 删除按钮的红色修饰符
-  &--danger {
-    color: var(--hamster-reader-popover-danger);
-
-    &:hover {
-      background: var(--hamster-reader-popover-danger-surface);
-      color: var(--hamster-reader-popover-danger-hover);
-    }
-  }
 }
 
 // Popover 内的预设色板与系统自由取色入口。
@@ -2345,36 +2390,31 @@
     gap: 2px;
   }
 
-  &-swatch {
+  &-swatch.hn-button {
     position: relative;
     flex-shrink: 0;
     width: 20px;
     height: 20px;
+    min-height: 20px;
     margin: 5px 2px;
     padding: 0;
     border: 2px solid transparent;
     border-radius: 50%;
-    appearance: none;
-    cursor: pointer;
     transition:
       border-color 0.15s ease-out,
       transform 0.15s ease-out;
 
-    &:hover {
-      border-color: var(--hamster-reader-popover-text);
+    &.hn-button--ghost:hover:not(:disabled) {
+      border-color: var(--hn-color-text);
       transform: scale(1.08);
     }
 
-    &:focus-visible {
-      outline: 2px solid #93c5fd;
-      outline-offset: 2px;
+    &.hn-button--ghost[aria-pressed='true'] {
+      border-color: var(--hn-color-text);
     }
 
-    &[aria-pressed='true'] {
-      border-color: var(--hamster-reader-popover-text);
-    }
-
-    &--custom {
+    &.hamster-reader-popover-color-swatch--custom,
+    &.hamster-reader-popover-color-swatch--custom:hover:not(:disabled) {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -2476,25 +2516,9 @@
   gap: 8px;
   pointer-events: auto;
   touch-action: manipulation;
-}
 
-.hamster-reader__edge-crop-action {
-  min-height: 44px;
-  padding: 6px 16px;
-  border: none;
-  border-radius: 4px;
-  font-size: 14px;
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-
-.hamster-reader__edge-crop-action--hide {
-  background-color: #fff;
-  color: #b42318;
-  border: 1px solid #fda29b;
-
-  &:hover {
-    background-color: #fff1f0;
+  .hn-button {
+    min-height: 44px;
   }
 }
 
@@ -2513,24 +2537,6 @@
   text-align: center;
 }
 
-.hamster-reader__edge-crop-action--page {
-  background-color: #2563eb;
-  color: #fff;
-
-  &:hover {
-    background-color: #1d4ed8;
-  }
-}
-
-.hamster-reader__edge-crop-action--all {
-  background-color: #e5e7eb;
-  color: #374151;
-
-  &:hover {
-    background-color: #d1d5db;
-  }
-}
-
 .hamster-reader__drawing-toolbar {
   flex-wrap: wrap;
   justify-content: center;
@@ -2542,17 +2548,9 @@
   max-width: calc(100% - 16px);
   transform: translateX(-50%);
 
-  button,
-  input {
-    font: inherit;
-  }
   .hn-button,
   .hn-popover__separator {
     flex-shrink: 0;
-  }
-  button:hover,
-  input[type='number']:hover {
-    box-shadow: var(--hn-focus-ring);
   }
   .hamster-reader__bottom-bar-color {
     margin: 5px 3px;
@@ -2563,28 +2561,17 @@
   }
 }
 
-.hamster-reader__drawing-stroke-width {
+.hamster-reader__drawing-stroke-width .hn-text-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 30px;
-  color: var(--hn-color-text-muted);
-  font-size: 12px;
 
-  input[type='number'] {
-    box-sizing: border-box;
+  .hn-text-field__control {
     width: 60px;
-    height: 30px;
+    min-height: 30px;
     padding: 0 4px;
-    border: 1px solid var(--hn-color-border);
-    border-radius: var(--hn-radius-md);
-    background: var(--hn-color-surface);
-    color: var(--hn-color-text);
     font-variant-numeric: tabular-nums;
-  }
-  input[type='number']:focus-visible {
-    outline: none;
-    box-shadow: var(--hn-focus-ring);
   }
 }
 

@@ -1,6 +1,7 @@
 import { fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  readingBounds,
   readingTapZone,
   swipeAction,
   trackReadingPress
@@ -9,6 +10,24 @@ import {
 describe('reading tap zones', () => {
   const viewport = { left: 20, top: 40, width: 300, height: 400 }
 
+  it('leaves the exposed next-page zone and excludes the right sidebar and bottom bar', () => {
+    const root = document.createElement('div')
+    root.dataset.testid = 'reader-root'
+    const paper = root.appendChild(document.createElement('div'))
+    const sidebar = root.appendChild(document.createElement('aside'))
+    const toolbar = root.appendChild(document.createElement('div'))
+    sidebar.className =
+      'hamster-reader__comment-sidebar hamster-reader__page-browser--open'
+    toolbar.dataset.testid = 'tool-bottom-bar'
+    paper.getBoundingClientRect = () => new DOMRect(0, 0, 375, 720)
+    sidebar.getBoundingClientRect = () => new DOMRect(135, 0, 240, 656)
+    toolbar.getBoundingClientRect = () => new DOMRect(0, 656, 375, 64)
+    const bounds = readingBounds(paper)
+    expect(bounds).toEqual({ top: 0, left: 0, width: 135, height: 656 })
+    expect(readingTapZone(bounds, 115, 330)).toBe('next')
+    expect(readingTapZone(bounds, 140, 330)).toBeNull()
+    expect(readingTapZone(bounds, 115, 670)).toBeNull()
+  })
   it.each([
     [119, 139, 'toggle'],
     [119, 140, 'previous'],

@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { OutlineTreeNode } from '../components/OutlineTree'
 import { OutlineTree } from '../components/OutlineTree'
@@ -730,9 +731,13 @@ export function PdfOutline({
     return (
       <div role='alert'>
         <p>章节目录读取失败，请重试。</p>
-        <button type='button' onClick={() => setRetry((value) => value + 1)}>
+        <Button
+          size='small'
+          type='button'
+          onClick={() => setRetry((value) => value + 1)}
+        >
           重试
-        </button>
+        </Button>
       </div>
     )
   }

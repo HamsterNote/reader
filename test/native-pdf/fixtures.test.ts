@@ -24,7 +24,10 @@ describe('native PDF fixed baseline', () => {
         serializeReaderSnapshot(
           restoreReaderSnapshot(baseline.hostSnapshot.data)
         )
-      ).toEqual(baseline.hostSnapshot.data)
+      ).toEqual({
+        ...baseline.hostSnapshot.data,
+        comments: { version: 3, comments: [] }
+      })
     }
   })
   it('pins existing documents and old blobs by SHA256', () => {

@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import type { ReaderHighlightDragHandoff } from '../../types/highlightDrag'
 import { PdfTextSelectionControls } from '../../pdf/PdfTextSelectionControls'
 import { createPdfOutlineSessionState, PdfOutline } from '../../pdf/PdfOutline'
@@ -1010,9 +1011,13 @@ function PdfTextOutlinePanel({
     return (
       <div role='alert'>
         <p>目录加载失败，请重试。</p>
-        <button type='button' onClick={() => setAttempt((value) => value + 1)}>
+        <Button
+          size='small'
+          type='button'
+          onClick={() => setAttempt((value) => value + 1)}
+        >
           重试
-        </button>
+        </Button>
       </div>
     )
   }
@@ -1055,6 +1060,9 @@ export type IntermediateDocumentTextViewerProps = {
   darkMode?: boolean
   /** 每个文本高亮对应的评论数量。 */
   commentCountByRangeId?: Readonly<Record<string, number>>
+  onOpenHighlightComments?: (id: string) => void
+  /** @internal Reports the viewer's canonical highlight ranges to the comment sidebar. */
+  onCommentRangesChange?: (ranges: readonly ReaderSelectionRange[]) => void
   /** container 顶部文字对应的精确书签。 */
   bookmarks?: readonly ReaderBookmark[]
   /** 添加或删除指定文字锚点书签。 */
@@ -1270,6 +1278,8 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     onPageBrowserClose,
     themeColor,
     commentCountByRangeId,
+    onOpenHighlightComments,
+    onCommentRangesChange,
     bookmarks,
     onToggleBookmark,
     bookmarkedPageNumbers,
@@ -2020,6 +2030,9 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     ','
   )}:${visiblePageNumbers.join(',')}`
   const storedRanges = isRangesControlled ? ranges : internalRanges
+  useEffect(() => {
+    onCommentRangesChange?.(storedRanges)
+  }, [onCommentRangesChange, storedRanges])
   const storedRangesRef = useRef<ReaderSelectionRange[]>(storedRanges)
   storedRangesRef.current = storedRanges
   const derivedRanges = useDerivedTextSelectionRanges({
@@ -3705,14 +3718,15 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     selectedHighlight && onCommentHighlight ? (
       <div className='hamster-reader__highlight-popover'>
         {resolvedHighlightPopover}
-        <button
+        <Button
+          size='small'
           type='button'
           className='hamster-reader__highlight-comment-button'
           disabled={commentingRangeId !== null}
           onClick={handleCommentHighlight}
         >
           评论
-        </button>
+        </Button>
       </div>
     ) : (
       resolvedHighlightPopover
@@ -3996,6 +4010,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
           onNavigateToRange={scrollToRange}
           onDeleteRange={onRemoveRange}
           commentCountByRangeId={commentCountByRangeId}
+          onOpenHighlightComments={onOpenHighlightComments}
           onDeleteRect={onRemoveRect}
           showPagesTab={false}
           bookmarks={bookmarks}
@@ -4157,9 +4172,13 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
                     >
                       第 {pageNumber} 页没有可提取的文字
                       {props.onRequestLayout && (
-                        <button type='button' onClick={props.onRequestLayout}>
+                        <Button
+                          size='small'
+                          type='button'
+                          onClick={props.onRequestLayout}
+                        >
                           返回 Layout
-                        </button>
+                        </Button>
                       )}
                     </div>
                   ) : null}

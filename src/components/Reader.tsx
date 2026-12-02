@@ -1,3 +1,4 @@
+import { Button, Icon, Loading } from '@hamster-note/components'
 import type { ReaderHighlightDragHandoff } from '../types/highlightDrag'
 import type {
   PaneToolbarLayout,
@@ -8,6 +9,7 @@ import { removeHiddenPageNumbers } from '../pdf/hiddenPages'
 import type { HiddenPageEntry } from '../pdf/hiddenPages'
 import {
   normalizeBookmark,
+  normalizePdfLayoutZoom,
   normalizeTextProgress,
   invalidStoredProgress,
   resolveReadingProgress
@@ -44,6 +46,7 @@ import {
   useImperativeHandle,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState
@@ -51,10 +54,17 @@ import {
 
 import type {
   ReaderComment,
-  ReaderCommentChangeDetail
+  ReaderCommentsChangeHandler
 } from '../types/comments'
+import { getCommentCountByHighlightId } from '../comments'
+import {
+  CommentSidebar,
+  type CommentSidebarTarget
+} from './Reader/CommentSidebar'
+
 import type { ReaderFontScale } from '../types/fontScale'
 import type { ReaderEngineSource } from '../types/engineSource'
+const EMPTY_READER_COMMENTS: readonly ReaderComment[] = []
 const EngineDocumentViewer = lazy(() =>
   import('./EngineDocumentViewer').then((module) => ({
     default: module.EngineDocumentViewer
@@ -388,10 +398,9 @@ export type ReaderProps = ToolbarFileNavigationProps & {
   /** 受控评论数据；Reader 不内部修改，由 onCommentsChange 通知宿主更新。 */
   comments?: readonly ReaderComment[]
   /** 评论数据变更回调（库本身不修改评论；为宿主层预留的统一变更通道）。 */
-  onCommentsChange?: (
-    nextComments: readonly ReaderComment[],
-    detail: ReaderCommentChangeDetail
-  ) => void
+  onCommentsChange?: ReaderCommentsChangeHandler
+  /** Optional host error displayed in the comment sidebar, such as a failed load. */
+  commentsError?: string
   /** 由宿主控制的精确文字书签。 */
   bookmarks?: readonly ReaderBookmark[]
   /** 添加或删除指定文字锚点书签。 */
@@ -614,30 +623,48 @@ function whenEnabled<Value>(enabled: boolean, value: Value): Value | undefined {
   return enabled ? value : undefined
 }
 
-function useReaderLayoutZoom() {
-  const [layoutZoom, setLayoutZoom] = useState<ReaderLayoutZoom>('fit-width')
+function withSavedPdfZoom(position: ReaderBookmark, saved: unknown) {
+  const pdfZoom = normalizePdfLayoutZoom(saved)
+  return pdfZoom ? { ...position, pdfZoom } : position
+}
+
+function useReaderLayoutZoom(pdfSource: ReaderEngineSource | undefined) {
+  const [command, setCommand] = useState<{
+    source: ReaderEngineSource | undefined
+    zoom: ReaderLayoutZoom | undefined
+  }>({ source: pdfSource, zoom: undefined })
+  if (command.source !== pdfSource)
+    setCommand({ source: pdfSource, zoom: undefined })
   const [resolvedLayoutScale, setResolvedLayoutScale] = useState(1)
   const [layoutZoomRevision, setLayoutZoomRevision] = useState(0)
-  const handleLayoutZoomChange = useCallback((nextZoom: ReaderLayoutZoom) => {
-    setLayoutZoom(nextZoom)
-    setLayoutZoomRevision((revision) => revision + 1)
-    if (nextZoom !== 'fit-width') setResolvedLayoutScale(nextZoom)
-  }, [])
+  const handleLayoutZoomChange = useCallback(
+    (nextZoom: ReaderLayoutZoom) => {
+      setCommand({ source: pdfSource, zoom: nextZoom })
+      setLayoutZoomRevision((revision) => revision + 1)
+      if (nextZoom !== 'fit-width') setResolvedLayoutScale(nextZoom)
+    },
+    [pdfSource]
+  )
+  const clearPdfZoomCommand = useCallback(() => {
+    if (pdfSource) setCommand({ source: pdfSource, zoom: undefined })
+  }, [pdfSource])
 
+  const activeZoom = command.source === pdfSource ? command.zoom : undefined
   return {
-    layoutZoom,
+    layoutZoom: pdfSource ? activeZoom : (activeZoom ?? 'fit-width'),
     layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
-    handleLayoutZoomChange
+    handleLayoutZoomChange,
+    clearPdfZoomCommand
   }
 }
 
 function resolveBottomBarLayoutZoom(
   renderMode: ReaderRenderMode,
   useVirtualPaper: boolean,
-  layoutZoom: ReaderLayoutZoom
-): ReaderLayoutZoom | undefined {
+  layoutZoom: number | 'fit-width'
+): number | 'fit-width' | undefined {
   return renderMode === 'layout' && !useVirtualPaper ? layoutZoom : undefined
 }
 
@@ -965,6 +992,7 @@ export function Reader({
   commentCountByRectId,
   comments,
   onCommentsChange,
+  commentsError,
   bookmarks,
   onToggleBookmark,
   bookmarkedPageNumbers,
@@ -1041,8 +1069,11 @@ export function Reader({
     layoutZoomRevision,
     resolvedLayoutScale,
     setResolvedLayoutScale,
-    handleLayoutZoomChange
-  } = useReaderLayoutZoom()
+    handleLayoutZoomChange,
+    clearPdfZoomCommand
+  } = useReaderLayoutZoom(
+    engineSource?.format === 'pdf' ? engineSource : undefined
+  )
   const [internalEdgeCropEditing, setInternalEdgeCropEditing] = useState(false)
   const [internalSelectedTool, setInternalSelectedTool] =
     useState<ReaderPageTool>('text-selection')
@@ -1430,6 +1461,13 @@ export function Reader({
     )
   })
   const occupied = readerToolbarSpace(layout, bottomBarInset, tapZonesEnabled)
+  const overlayBottomToolbar =
+    bottomBar === undefined && tapZonesEnabled && layout?.edge !== 'top'
+      ? 64 + (layout?.insets.bottom ?? 0)
+      : 0
+  const commentBottomInset = chromeVisible
+    ? Math.max(occupied.bottom, overlayBottomToolbar)
+    : 0
   const resolvedVerticalMargins = resolveVerticalMargins(
     resolveReaderTopMargin(tapZonesEnabled, layout, containMarginTop),
     containMarginBottom,
@@ -1492,6 +1530,83 @@ export function Reader({
     typeof selectionRef === 'function'
       ? handleSelectionRef
       : (selectionRef ?? defaultSelectionRef)
+
+  const commentSidebarId = useId()
+  const commentTrigger = useRef<HTMLButtonElement>(null)
+  const commentOrigin = useRef<HTMLElement | null>(null)
+  const [commentTarget, setCommentTarget] =
+    useState<CommentSidebarTarget | null>(null)
+  const [commentSession, setCommentSession] = useState(0)
+  const [viewerCommentRanges, setViewerCommentRanges] = useState<
+    readonly ReaderSelectionRange[] | undefined
+  >()
+  const draftingComment = useRef(false)
+  const hasCommentSidebar =
+    Boolean(onCommentsChange) || (comments !== undefined && !onCommentHighlight)
+  const rangeCommentCounts = useMemo(
+    () =>
+      commentCountByRangeId ??
+      (comments ? getCommentCountByHighlightId(comments) : undefined),
+    [commentCountByRangeId, comments]
+  )
+  const commentHighlightText = useMemo(
+    () =>
+      new Map(
+        (
+          resolvedRanges ??
+          viewerCommentRanges ??
+          historyDefaultRanges ??
+          []
+        ).map((range) => [range.id, range.text])
+      ),
+    [resolvedRanges, viewerCommentRanges, historyDefaultRanges]
+  )
+  const closeComments = useCallback(() => setCommentTarget(null), [])
+  useLayoutEffect(() => {
+    closeComments()
+    setCommentSession((session) => session + 1)
+  }, [closeComments, currentFileKey, document, engineSource])
+
+  const openComments = useCallback((target: CommentSidebarTarget) => {
+    const active = readerRootRef.current?.ownerDocument.activeElement
+    if (
+      active instanceof HTMLElement &&
+      !active.closest('.hamster-reader__comment-sidebar')
+    )
+      commentOrigin.current = readerRootRef.current?.contains(active)
+        ? active
+        : null
+    setCommentTarget(target)
+  }, [])
+  const restoreCommentFocus = useCallback(() => {
+    const origin = commentOrigin.current
+    commentOrigin.current = null
+    if (origin?.isConnected && !origin.closest('[inert]'))
+      origin.focus({ preventScroll: true })
+    else commentTrigger.current?.focus({ preventScroll: true })
+  }, [])
+  const openHighlightThread = useCallback(
+    (id: string) => {
+      openComments({ highlightId: id, focus: 'thread' })
+    },
+    [openComments]
+  )
+  const handleCommentSelection = useCallback(() => {
+    draftingComment.current = true
+    try {
+      popoverSelectionRef.current?.highlight()
+    } finally {
+      draftingComment.current = false
+    }
+  }, [popoverSelectionRef])
+  const handleHighlight = useCallback(
+    (range: ReaderSelectionRange) => {
+      onHighlight?.(range)
+      if (draftingComment.current)
+        openComments({ highlightId: range.id, focus: 'composer' })
+    },
+    [onHighlight, openComments]
+  )
 
   const handoffPagePosition = useCallback(
     (
@@ -1595,10 +1710,14 @@ export function Reader({
         return { ...data }
       }
 
+      const layoutReadingProgress = withSavedPdfZoom(
+        sourcePosition,
+        data?.layoutReadingProgress?.pdfZoom
+      )
       setNativeLayoutPositionHandoff({
         document,
         replacedValueKey: getReaderBookmarkKey(data?.layoutReadingProgress),
-        value: sourcePosition
+        value: layoutReadingProgress
       })
       const persistedVirtualPaperKey = getReaderVirtualPaperKey(
         data?.virtualPaper
@@ -1627,7 +1746,7 @@ export function Reader({
 
       return useVirtualPaper
         ? { ...data, virtualPaper }
-        : { ...data, layoutReadingProgress: sourcePosition }
+        : { ...data, layoutReadingProgress }
     },
     [
       data,
@@ -1671,6 +1790,7 @@ export function Reader({
         nextMode,
         handoff
       )
+      if (nextMode === 'text') clearPdfZoomCommand()
       completedModeHandoffRef.current = {
         sourceMode: resolvedRenderMode,
         nextMode
@@ -1695,6 +1815,7 @@ export function Reader({
     },
     [
       edgeCropEditing,
+      clearPdfZoomCommand,
       engineSource,
       data,
       document,
@@ -2335,6 +2456,7 @@ export function Reader({
 
   const rootClassName = [
     'hamster-reader',
+    'hn-theme',
     darkMode ? `hamster-reader--dark-${resolvedRenderMode}` : undefined,
     className
   ]
@@ -2360,12 +2482,23 @@ export function Reader({
   const handleDefaultCommentHighlight = useCallback(
     async (range: ReaderSelectionRange) => {
       const result = await onCommentHighlight?.(range)
+      if (hasCommentSidebar) {
+        popoverSelectionRef.current?.clear()
+        openComments({ highlightId: (result ?? range).id, focus: 'composer' })
+      }
       if (selectedRangeId === range.id) {
         onSelectRange?.(null)
       }
       return result ?? range
     },
-    [onCommentHighlight, selectedRangeId, onSelectRange]
+    [
+      onCommentHighlight,
+      hasCommentSidebar,
+      openComments,
+      popoverSelectionRef,
+      selectedRangeId,
+      onSelectRange
+    ]
   )
 
   const handleDefaultCommentRect = useCallback(
@@ -2386,6 +2519,19 @@ export function Reader({
     !engineSource && !document && uploadedFile && !resolvedLoadingProgress
   const showDocumentContent =
     engineSource !== undefined || document?.title || emptyText
+  const onDocumentHighlight = onCommentsChange ? handleHighlight : onHighlight
+  const onCommentRangesChange = whenEnabled(
+    hasCommentSidebar && resolvedRanges === undefined,
+    setViewerCommentRanges
+  )
+  const onDefaultCommentSelection = whenEnabled(
+    Boolean(onCommentsChange),
+    handleCommentSelection
+  )
+  const onDefaultCommentHighlight = whenEnabled(
+    onCommentHighlight !== undefined || hasCommentSidebar,
+    handleDefaultCommentHighlight
+  )
   const defaultSelectionPopoverNode = selectionPopover ?? (
     <DefaultSelectionPopover
       darkMode={darkMode}
@@ -2396,6 +2542,7 @@ export function Reader({
       ranges={resolvedRanges}
       onUpdateRange={handleUpdateRange}
       onRemoveRange={onRemoveRange}
+      onCommentSelection={onDefaultCommentSelection}
     />
   )
   const defaultHighlightPopoverNode =
@@ -2410,10 +2557,7 @@ export function Reader({
         ranges={resolvedRanges}
         onUpdateRange={handleUpdateRange}
         onRemoveRange={onRemoveRange}
-        onCommentHighlight={whenEnabled(
-          onCommentHighlight !== undefined,
-          handleDefaultCommentHighlight
-        )}
+        onCommentHighlight={onDefaultCommentHighlight}
       />
     ))
   const layoutSelectionPopoverNode = engineSource
@@ -2445,7 +2589,12 @@ export function Reader({
             showPageBrowser={pageBrowserOpen}
             onPageBrowserClose={() => changePageBrowser(false)}
             themeColor={themeColor}
-            commentCountByRangeId={commentCountByRangeId}
+            commentCountByRangeId={rangeCommentCounts}
+            onOpenHighlightComments={whenEnabled(
+              hasCommentSidebar,
+              openHighlightThread
+            )}
+            onCommentRangesChange={onCommentRangesChange}
             bookmarks={whenEnabled(usesPreciseBookmarks, resolvedBookmarks)}
             onToggleBookmark={whenEnabled(
               usesPreciseBookmarks && canTogglePreciseBookmarks,
@@ -2476,7 +2625,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onHighlight}
+            onHighlight={onDocumentHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
@@ -2508,7 +2657,7 @@ export function Reader({
       }
 
       return (
-        <Suspense fallback={<div role='status'>正在加载文档…</div>}>
+        <Suspense fallback={<Loading text='正在加载文档…' />}>
           <LayoutViewer
             chromeVisible={chromeVisible}
             onToggleChrome={tapZonesEnabled ? toggleChrome : undefined}
@@ -2520,9 +2669,8 @@ export function Reader({
             engineDarkMode={darkMode}
             enginePopoverContext={{
               onHighlightColorChange: handleHighlightColorChange,
-              onCommentHighlight: onCommentHighlight
-                ? handleDefaultCommentHighlight
-                : undefined
+              onCommentSelection: onDefaultCommentSelection,
+              onCommentHighlight: onDefaultCommentHighlight
             }}
             textReadingProgress={resolvedTextReadingProgress}
             onTextReadingProgressChange={handleTextReadingProgressChange}
@@ -2596,7 +2744,7 @@ export function Reader({
             onRemoveRect={onRemoveRect}
             onSelectionStart={onSelectionStart}
             onSelectionEnd={onSelectionEnd}
-            onHighlight={onHighlight}
+            onHighlight={onDocumentHighlight}
             highlightDragHandoff={sessionHighlightDragHandoff}
             onDragHighlight={onDragHighlight}
             highlightColor={resolvedHighlightColor}
@@ -2659,7 +2807,12 @@ export function Reader({
             showPageBrowser={pageBrowserOpen}
             onPageBrowserClose={() => changePageBrowser(false)}
             themeColor={themeColor}
-            commentCountByRangeId={commentCountByRangeId}
+            commentCountByRangeId={rangeCommentCounts}
+            onOpenHighlightComments={whenEnabled(
+              hasCommentSidebar,
+              openHighlightThread
+            )}
+            onCommentRangesChange={onCommentRangesChange}
             commentCountByRectId={commentCountByRectId}
             comments={comments}
             onCommentsChange={onCommentsChange}
@@ -2688,13 +2841,16 @@ export function Reader({
             ref={readerRootRef}
             className={rootClassName}
             data-testid='reader-root'
+            data-mode={darkMode ? 'dark' : 'light'}
             data-reading-header-inset={overlayHeaderInset}
             data-pane-toolbar-boundary='true'
             style={
               {
                 ...readerThemeStyle,
                 ...toolbarLayoutStyle(layout),
-                '--reader-overlay-header': `${overlayHeaderInset ?? 0}px`
+                '--reader-overlay-header': `${overlayHeaderInset ?? 0}px`,
+                '--reader-comment-panel-top': `${Math.max(overlayHeaderInset ?? 0, occupied.top)}px`,
+                '--reader-comment-panel-bottom': `${commentBottomInset}px`
               } as CSSProperties
             }
             aria-busy={resolvedLoadingProgress ? true : undefined}
@@ -2753,21 +2909,11 @@ export function Reader({
                   data-testid='file-input'
                 />
                 <div className='hamster-reader__upload-content'>
-                  <svg
+                  <Icon
+                    name='upload'
+                    label='Upload'
                     className='hamster-reader__upload-icon'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                    aria-label='Upload'
-                  >
-                    <title>Upload icon</title>
-                    <path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' />
-                    <polyline points='17 8 12 3 7 8' />
-                    <line x1='12' y1='3' x2='12' y2='15' />
-                  </svg>
+                  />
                   <p className='hamster-reader__upload-text'>
                     {isDragging
                       ? 'Drop document here'
@@ -2788,6 +2934,36 @@ export function Reader({
                   data-testid='reader-content'
                 >
                   {renderDocumentContent()}
+                  {hasCommentSidebar && hasDocumentPages && (
+                    <>
+                      <button
+                        ref={commentTrigger}
+                        type='button'
+                        className='hamster-reader__comment-toggle'
+                        aria-label='打开评论'
+                        aria-expanded={commentTarget !== null}
+                        aria-controls={commentSidebarId}
+                        hidden={commentTarget !== null}
+                        onClick={() => openComments({ focus: 'close' })}
+                      >
+                        <Icon name='comment' />
+                      </button>
+                      <CommentSidebar
+                        key={commentSession}
+                        id={commentSidebarId}
+                        target={commentTarget}
+                        comments={comments ?? EMPTY_READER_COMMENTS}
+                        highlightText={commentHighlightText}
+                        loadError={commentsError}
+                        onChange={onCommentsChange}
+                        onClose={closeComments}
+                        onJump={(id) =>
+                          popoverSelectionRef.current?.scrollToRange(id)
+                        }
+                        restoreFocus={restoreCommentFocus}
+                      />
+                    </>
+                  )}
                 </div>
               )}
 
@@ -2815,7 +2991,9 @@ export function Reader({
                   layoutZoom={resolveBottomBarLayoutZoom(
                     resolvedRenderMode,
                     useVirtualPaper,
-                    layoutZoom
+                    layoutZoom === 'fit-width'
+                      ? layoutZoom
+                      : resolvedLayoutScale
                   )}
                   resolvedLayoutScale={resolvedLayoutScale}
                   touchPanMode={resolvedTouchPanMode}
@@ -2847,20 +3025,11 @@ export function Reader({
                 className='hamster-reader__file-info'
                 data-testid='file-info'
               >
-                <svg
+                <Icon
+                  name='file'
+                  label='File'
                   className='hamster-reader__file-icon'
-                  viewBox='0 0 24 24'
-                  fill='none'
-                  stroke='currentColor'
-                  strokeWidth='2'
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  aria-label='File'
-                >
-                  <title>File icon</title>
-                  <path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' />
-                  <polyline points='14 2 14 8 20 8' />
-                </svg>
+                />
                 <div className='hamster-reader__file-details'>
                   <p className='hamster-reader__file-name'>
                     {uploadedFile.name}
@@ -2870,14 +3039,14 @@ export function Reader({
                     {uploadedFile.type || 'unknown type'}
                   </p>
                 </div>
-                <button
+                <Button
                   type='button'
                   className='hamster-reader__upload-another'
                   onClick={handleClick}
                   data-testid='upload-another-btn'
                 >
                   Upload Another
-                </button>
+                </Button>
               </div>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { Button } from '@hamster-note/components'
 import {
   useEffect,
   useLayoutEffect,
@@ -72,22 +73,24 @@ export function ReaderFileWorkspace({
       {state.phase === 'error' && (
         <div role='alert'>
           <p>打开文件失败：{state.error}</p>
-          <button
+          <Button
+            size='small'
             type='button'
             onClick={() => {
               session.retry().catch(() => undefined)
             }}
           >
             重试
-          </button>
-          <button
+          </Button>
+          <Button
+            size='small'
             type='button'
             onClick={() => {
               session.reopenPrevious().catch(() => undefined)
             }}
           >
             从存储重开原文件
-          </button>
+          </Button>
         </div>
       )}
     </div>

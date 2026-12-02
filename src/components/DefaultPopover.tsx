@@ -1,3 +1,4 @@
+import { Button, Icon } from '@hamster-note/components'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -51,6 +52,7 @@ export type DefaultPopoverContext = {
   readonly onUpdateRange?: (range: ReaderSelectionRange) => void
   /** range 删除回调（对应 Reader 的 onRemoveRange），用于删除高亮 */
   readonly onRemoveRange?: (id: string) => void
+  readonly onCommentSelection?: () => void
   /**
    * 已有高亮评论回调。
    * 提供时 DefaultHighlightPopover 会渲染评论按钮，点击后调用并传入当前选中的 range。
@@ -62,12 +64,12 @@ export type DefaultPopoverContext = {
 
 const getPopoverClassName = (darkMode: boolean | undefined): string => {
   if (darkMode === true) {
-    return 'hamster-reader-popover hamster-reader-popover--dark'
+    return 'hn-theme hamster-reader-popover hamster-reader-popover--dark'
   }
   if (darkMode === false) {
-    return 'hamster-reader-popover hamster-reader-popover--light'
+    return 'hn-theme hamster-reader-popover hamster-reader-popover--light'
   }
-  return 'hamster-reader-popover'
+  return 'hn-theme hamster-reader-popover'
 }
 
 // ---------------------------------------------------------------------------
@@ -83,12 +85,12 @@ const getPopoverClassName = (darkMode: boolean | undefined): string => {
  *
  * 桌面端（pointerType === 'mouse'）正常走 click 事件。
  */
-function MobileSafeHighlightButton({
-  selectionRef
+function SelectionActionButton({
+  onAction,
+  children
 }: {
-  selectionRef: {
-    readonly current: ReaderSelectionRef | null
-  }
+  onAction: () => void
+  children: string
 }) {
   // 标记下一个 click 事件已被 pointerdown 处理，需跳过
   const skipNextClickRef = useRef(false)
@@ -122,9 +124,9 @@ function MobileSafeHighlightButton({
       event.preventDefault()
       event.stopPropagation()
       markNextClickAsHandled()
-      selectionRef.current?.confirm()
+      onAction()
     },
-    [markNextClickAsHandled, selectionRef]
+    [markNextClickAsHandled, onAction]
   )
 
   const handleClick = useCallback(() => {
@@ -135,18 +137,20 @@ function MobileSafeHighlightButton({
       return
     }
 
-    selectionRef.current?.confirm()
-  }, [clearResetTimer, selectionRef])
+    onAction()
+  }, [clearResetTimer, onAction])
 
   return (
-    <button
+    <Button
+      size='small'
+      variant='ghost'
       type='button'
       className='hamster-reader-popover-btn'
       onPointerDown={handlePointerDown}
       onClick={handleClick}
     >
-      高亮
-    </button>
+      {children}
+    </Button>
   )
 }
 
@@ -195,7 +199,9 @@ function HighlightColorPalette({
         aria-label='Highlight color'
       >
         {DEFAULT_BOTTOM_BAR_COLORS.map(({ name, color }) => (
-          <button
+          <Button
+            size='small'
+            variant='ghost'
             key={name}
             type='button'
             className='hamster-reader-popover-color-swatch'
@@ -205,9 +211,13 @@ function HighlightColorPalette({
             title={color}
             style={{ backgroundColor: color }}
             onClick={() => onChange(color)}
-          />
+          >
+            {null}
+          </Button>
         ))}
-        <button
+        <Button
+          size='small'
+          variant='ghost'
           type='button'
           className='hamster-reader-popover-color-swatch hamster-reader-popover-color-swatch--custom'
           aria-label='自由选色'
@@ -217,8 +227,8 @@ function HighlightColorPalette({
           style={isCustomColor ? { background: value } : undefined}
           onClick={() => customInputRef.current?.click()}
         >
-          <span aria-hidden='true'>+</span>
-        </button>
+          <Icon name='add' />
+        </Button>
         <input
           ref={customInputRef}
           className='hamster-reader-popover-color-input'
@@ -284,12 +294,22 @@ export function DefaultSelectionPopover(props: DefaultPopoverContext) {
   return (
     <div
       className={getPopoverClassName(props.darkMode)}
+      data-mode={props.darkMode === false ? 'light' : 'dark'}
       role='toolbar'
       aria-label='选区操作'
       // 阻止 mousedown 默认行为：点击按钮时不会抢走选区焦点、不会折叠选区
       onMouseDown={(e) => e.preventDefault()}
     >
-      <MobileSafeHighlightButton selectionRef={props.selectionRef} />
+      <SelectionActionButton
+        onAction={() => props.selectionRef.current?.confirm()}
+      >
+        高亮
+      </SelectionActionButton>
+      {props.onCommentSelection && (
+        <SelectionActionButton onAction={props.onCommentSelection}>
+          评论
+        </SelectionActionButton>
+      )}
       <HighlightColorPicker {...props} selectedRangeId={null} />
     </div>
   )
@@ -343,27 +363,33 @@ export function DefaultHighlightPopover(props: DefaultPopoverContext) {
   return (
     <div
       className={getPopoverClassName(props.darkMode)}
+      data-mode={props.darkMode === false ? 'light' : 'dark'}
       role='toolbar'
       aria-label='高亮操作'
       onMouseDown={(e) => e.preventDefault()}
     >
       {typeof props.onCommentHighlight === 'function' && (
-        <button
+        <Button
+          size='small'
+          variant='ghost'
           type='button'
           className='hamster-reader-popover-btn'
           onClick={handleComment}
           disabled={commenting || !selectedRange}
         >
           评论
-        </button>
+        </Button>
       )}
-      <button
+      <Button
+        size='small'
+        variant='danger'
+        ghost
         type='button'
-        className='hamster-reader-popover-btn hamster-reader-popover-btn--danger'
+        className='hamster-reader-popover-btn'
         onClick={handleRemove}
       >
         删除
-      </button>
+      </Button>
       <HighlightColorPicker {...props} />
     </div>
   )
@@ -417,27 +443,33 @@ export function DefaultRectanglePopover({
   return (
     <div
       className={getPopoverClassName(darkMode)}
+      data-mode={darkMode === false ? 'light' : 'dark'}
       role='toolbar'
       aria-label='矩形高亮操作'
       onMouseDown={(event) => event.preventDefault()}
     >
       {onCommentRect && rectangle && (
-        <button
+        <Button
+          size='small'
+          variant='ghost'
           type='button'
           className='hamster-reader-popover-btn'
           onClick={handleComment}
           disabled={commenting}
         >
           评论
-        </button>
+        </Button>
       )}
-      <button
+      <Button
+        size='small'
+        variant='danger'
+        ghost
         type='button'
-        className='hamster-reader-popover-btn hamster-reader-popover-btn--danger'
+        className='hamster-reader-popover-btn'
         onClick={handleRemove}
       >
         删除
-      </button>
+      </Button>
       {rectangle && (
         <HighlightColorPalette
           value={colorValue}

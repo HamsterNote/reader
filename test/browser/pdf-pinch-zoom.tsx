@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Reader } from '../../src/index'
-import { PdfDocumentViewer } from '../../src/pdf/PdfDocumentViewer'
+import {
+  PdfDocumentViewer,
+  type PdfDocumentViewerProps
+} from '../../src/pdf/PdfDocumentViewer'
 import { claimPdfInput } from '../../src/pdf/pdfInputClaims'
 import type { ReaderData, ReaderPageTool } from '../../src/index'
 import '../../src/styles/index.scss'
@@ -125,6 +128,7 @@ type Metrics = {
   scrollLeft: number
   scrollTop: number
   clientWidth: number
+  clientLeft: number
   clientHeight: number
   scrollWidth: number
   scrollHeight: number
@@ -177,6 +181,7 @@ function metrics(column = 0): Metrics {
     scrollLeft: container.scrollLeft,
     scrollTop: container.scrollTop,
     clientWidth: container.clientWidth,
+    clientLeft: container.getBoundingClientRect().left + container.clientLeft,
     clientHeight: container.clientHeight,
     scrollWidth: container.scrollWidth,
     scrollHeight: container.scrollHeight,
@@ -189,7 +194,54 @@ function metrics(column = 0): Metrics {
 }
 
 const sampleLog: { page: number; percentage: number }[] = []
+const annotationSample = {
+  ranges: [
+    {
+      id: 'zoom-highlight',
+      text: 'marker',
+      createdAt: 1,
+      overlayRectType: 'px',
+      start: { selectionId: 'page-2', offset: 0 },
+      end: { selectionId: 'page-2', offset: 6 },
+      rectsBySelectionId: {
+        'page-2': [{ x: 150, y: 360, width: 60, height: 14 }]
+      }
+    }
+  ],
+  rects: [
+    {
+      id: 'zoom-rect',
+      selectionId: 'page-2',
+      createdAt: 1,
+      overlayRectType: 'px',
+      start: { x: 140, y: 370 },
+      end: { x: 225, y: 402 },
+      rect: { x: 140, y: 370, width: 85, height: 32 }
+    }
+  ],
+  pagePaintings: {
+    'page-2': {
+      schemaVersion: 3,
+      documentRevision: 1,
+      objects: [
+        {
+          kind: 'text',
+          objectId: 'zoom-ink',
+          objectRevision: 0,
+          transform: { a: 1, b: 0, c: 0, d: 1, tx: 150, ty: 420 },
+          transformRevision: 0,
+          content: 'Ink',
+          fontSize: 14,
+          lineHeight: 20,
+          color: '#123456',
+          localBounds: { minX: 0, minY: 0, maxX: 40, maxY: 20 }
+        }
+      ]
+    }
+  }
+} satisfies Pick<PdfDocumentViewerProps, 'ranges' | 'rects' | 'pagePaintings'>
 const echoLog: number[] = []
+let layoutProgressSaves = 0
 let paintingObjectCount = 0
 let renderGeneration = 0
 const counters = {
@@ -201,11 +253,18 @@ const counters = {
 
 function Harness() {
   renderGeneration += 1
+  const query = new URLSearchParams(location.search)
+  const persistence = query.has('persistence')
+  const singleWidth = persistence ? Number(query.get('width') ?? 640) : 380
+  const readSaved = (name: DocName): ReaderData =>
+    persistence
+      ? JSON.parse(sessionStorage.getItem(`pdf-progress:${name}`) ?? '{}')
+      : {}
   const [doc, setDoc] = useState<DocName>('primary')
   const [key, setKey] = useState(0)
   const [mode, setMode] = useState<'single' | 'dual'>('single')
   const [tool, setTool] = useState<ReaderPageTool>('text-selection')
-  const [data, setData] = useState<ReaderData>({})
+  const [data, setData] = useState<ReaderData>(() => readSaved('primary'))
   const [scale, setScale] = useState<number | undefined>(undefined)
   const [revision, setRevision] = useState<number>()
   const hostClaim = useRef<(() => void) | null>(null)
@@ -223,11 +282,17 @@ function Harness() {
 
   control.setDoc = (value) => {
     setDoc(value)
+    if (persistence) setData(readSaved(value))
     setKey((current) => current + 1)
   }
   // 同实例换源：不换 key，验证旧手势在新文档上的清理。
-  control.swapSameInstance = (value) => setDoc(value)
+  control.swapSameInstance = (value) => {
+    setDoc(value)
+    if (persistence) setData(readSaved(value))
+  }
   control.reset = () => setKey((current) => current + 1)
+  control.setLayoutProgress = (layoutReadingProgress) =>
+    setData((current) => ({ ...current, layoutReadingProgress }))
   control.setMode = (value) => {
     setMode(value)
     setKey((current) => current + 1)
@@ -296,13 +361,16 @@ function Harness() {
     })
   }
 
-  if (new URLSearchParams(location.search).has('viewer')) {
+  if (query.has('viewer')) {
     return (
       <div
         className='hamster-reader'
         style={{ position: 'relative', width: 380, height: 640 }}
       >
         <PdfDocumentViewer
+          {...(new URLSearchParams(location.search).has('annotations')
+            ? annotationSample
+            : {})}
           source={engineSource}
           workerSrc={workerUrl}
           scale={scale}
@@ -339,7 +407,31 @@ function Harness() {
             echoLog.push(next)
           }}
           onDataChange={(next) => {
-            setData(next)
+            if (
+              next.layoutReadingProgress &&
+              next.layoutReadingProgress !== data.layoutReadingProgress
+            )
+              layoutProgressSaves++
+            if (persistence) {
+              sessionStorage.setItem(
+                `pdf-progress:${doc}`,
+                JSON.stringify(next)
+              )
+              setData(next)
+            } else {
+              // Existing gesture cases use independent zoom baselines after remount.
+              const layoutReadingProgress = next.layoutReadingProgress
+              const progress =
+                layoutReadingProgress &&
+                'verticalPercentage' in layoutReadingProgress
+                  ? {
+                      pageNumber: layoutReadingProgress.pageNumber,
+                      verticalPercentage:
+                        layoutReadingProgress.verticalPercentage
+                    }
+                  : layoutReadingProgress
+              setData({ ...next, layoutReadingProgress: progress })
+            }
           }}
           onCreateRect={() => {
             counters.rects += 1
@@ -373,7 +465,7 @@ function Harness() {
     <div style={{ position: 'relative' }}>
       <div style={{ display: 'flex' }}>
         {mode === 'single' ? (
-          reader(0, 380)
+          reader(0, singleWidth)
         ) : (
           <>
             {reader(0, 190)}
@@ -404,8 +496,10 @@ declare global {
       clearSamples: () => void
       resetCounters: () => void
       samples: () => { page: number; percentage: number }[]
+      layoutProgressSaves: () => number
       counts: () => typeof counters
       setDoc: (doc: DocName) => void
+      setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
       setScale: (scale: number | null, explicit?: boolean) => void
       echoScale: () => void
       scaleEchoes: () => number[]
@@ -416,6 +510,7 @@ declare global {
 
 const control: {
   setDoc: (value: DocName) => void
+  setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
   swapSameInstance: (value: DocName) => void
   reset: () => void
   setMode: (value: 'single' | 'dual') => void
@@ -431,6 +526,7 @@ const control: {
   echoScale: () => void
 } = {
   setDoc: () => undefined,
+  setLayoutProgress: () => undefined,
   swapSameInstance: () => undefined,
   reset: () => undefined,
   setMode: () => undefined,
@@ -465,8 +561,10 @@ window.pdfPinchHarness = {
   clearSamples: () => control.clearSamples(),
   resetCounters: () => control.resetCounters(),
   samples: () => sampleLog.map((sample) => ({ ...sample })),
+  layoutProgressSaves: () => layoutProgressSaves,
   counts: () => ({ ...counters }),
   setDoc: (doc) => control.setDoc(doc),
+  setLayoutProgress: (progress) => control.setLayoutProgress(progress),
   setScale: (value, explicit) => control.setScale(value, explicit),
   echoScale: () => control.echoScale(),
   scaleEchoes: () => [...echoLog],
