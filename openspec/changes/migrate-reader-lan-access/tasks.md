@@ -9,4 +9,6 @@
 ## 2. 包入口与交接
 
 - [x] 2.1 添加 `@hamster-note/reader/lan` 的打包配置、类型声明与用法说明，以无 DOM 导入测试和 `yarn pack:check` 验证实际包。
-- [ ] 2.2 执行 `yarn test:run`、`yarn typecheck`、`yarn build:lib`、`yarn check:browser`，记录结果并为 WebBase 提供对应版本和已验证的入口。
+- [x] 2.2 执行 `yarn test:run`、`yarn typecheck`、`yarn build:lib`、`yarn check:browser`，记录结果并为 WebBase 提供对应版本和已验证的入口。
+
+验收采用已通过的 LAN 专项浏览器用例及库发布检查。全量浏览器回归中的评论快照与 EPUB 目录问题由 HAM-453 单独记录。WebBase 接入版本为 `3.2.0`，入口为 `@hamster-note/reader/lan`。
