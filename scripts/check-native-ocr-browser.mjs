@@ -165,6 +165,73 @@ async function measureDesktopOcr(page) {
   )
 }
 
+async function measureVisionCache(page, nativeOcr) {
+  const layer = page.getByTestId('pdf-ocr-page-1')
+  await expect(layer).toBeVisible({ timeout: 30_000 })
+  assert.equal(
+    await layer.evaluate((node) =>
+      node.classList.contains('hamster-reader__pdf-ocr-text-layer')
+    ),
+    nativeOcr
+  )
+  const spans = layer.locator('[data-ocr]')
+  await expect(spans).toHaveCount(fixture.lines.length)
+  const geometry = await spans.evaluateAll((nodes, lines) => {
+    const layer = nodes[0].closest('[data-testid="pdf-ocr-page-1"]')
+    const page = layer.getBoundingClientRect()
+    const round = (value) => Number(value.toFixed(3))
+    return nodes.map((node) => {
+      const text = node.textContent
+      const {
+        rect: [left, top, right, bottom]
+      } = lines.find((line) => line.text === text)
+      const box = node.getBoundingClientRect()
+      const hit =
+        document
+          .elementFromPoint(
+            page.left + ((left + right) / 2) * page.width,
+            page.top + ((top + bottom) / 2) * page.height
+          )
+          ?.closest('[data-ocr]') === node
+      return {
+        text,
+        x: round(box.left - page.left),
+        y: round(box.top - page.top),
+        width: round(box.width),
+        height: round(box.height),
+        hit
+      }
+    })
+  }, fixture.lines)
+  const state = await page.evaluate(() => ({
+    nativeRequests: window.ocrTest.messages.filter(
+      ({ type }) => type === 'ocr-request'
+    ).length,
+    paddle: document.body.getAttribute('data-ocr-parser')
+  }))
+  console.log(
+    `VISION_CACHE_GEOMETRY ${JSON.stringify({ nativeOcr, geometry, ...state })}`
+  )
+  assert.deepEqual(state, { nativeRequests: 0, paddle: null })
+  return geometry
+}
+
+async function verifyVisionCacheWithoutNativeOcr(page) {
+  const native = await measureVisionCache(page, true)
+  await page.evaluate(() => sessionStorage.setItem('ocr-without-native', '1'))
+  await page.reload()
+  const fallback = await measureVisionCache(page, false)
+  const positions = (geometry) =>
+    geometry.map(({ text, x, y, height }) => [text, x, y, height])
+  assert.deepEqual(positions(fallback), positions(native))
+  assert(native.every(({ hit }) => hit))
+  assert(fallback.every(({ hit }) => hit))
+  await page.evaluate(() => sessionStorage.removeItem('ocr-without-native'))
+  console.log(
+    'PASS saved Vision cache retains position and hits without native OCR capability'
+  )
+}
+
 async function mixedOcrFixture() {
   const pdf = await PDFDocument.load(await readFile(fixturePath))
   const font = await pdf.embedFont(StandardFonts.Helvetica)
@@ -423,7 +490,7 @@ async function verifyWebviewHost(
           },
           ocrProtocol: 1,
           ocr: confirmed ? { enabled: true, pages: [1] } : false,
-          ...(engine
+          ...(engine && !sessionStorage.getItem('ocr-without-native')
             ? {
                 nativeOcr: {
                   protocol: 1,
@@ -579,6 +646,7 @@ async function verifyWebviewHost(
   await verifySelection(webview)
   assert.equal(await countRequests(), 0)
   if (!android) {
+    await verifyVisionCacheWithoutNativeOcr(webview)
     // Native PDF writes the same normalized polygons without the WebView marker.
     await webview.evaluate(() => {
       const saved = JSON.parse(sessionStorage.getItem('ocr-confirmed'))

@@ -34,13 +34,11 @@ export function PdfOcrTextLayer({
   const offsets = new Map<IntermediateText, number>()
   const nativeOcr = isNativeOcrPageProvider(extraOCR)
   const displayed = texts.map((text) => ({
-    ...(nativeOcr
-      ? projectNormalizedOcrBlock(
-          text,
-          scaleOneViewport.width,
-          scaleOneViewport.height
-        )
-      : text),
+    ...projectNormalizedOcrBlock(
+      text,
+      scaleOneViewport.width,
+      scaleOneViewport.height
+    ),
     color: debug ? 'rgba(0, 0, 0, 0.5)' : 'transparent'
   }))
   for (const text of displayed) {
