@@ -60,6 +60,17 @@ export function clearPdfMagnifierText(output: HTMLElement): void {
   output.replaceChildren()
 }
 
+function prefersOfficialText(layer: HTMLElement): boolean {
+  if (!layer.matches(ocrTextLayerSelector)) return false
+  return Array.from(
+    layer.closest('.page')!.querySelectorAll('.textLayer')
+  ).some(
+    (official) =>
+      Boolean(official.textContent?.trim()) &&
+      official.getClientRects().length > 0
+  )
+}
+
 /** Render the current viewport, not a snapshot of the drag's starting page. */
 export function renderPdfMagnifierText(
   output: HTMLElement,
@@ -86,14 +97,7 @@ export function renderPdfMagnifierText(
       continue
     // OCR supplies the text for scanned pages. On mixed pages the visible
     // PDF.js layer already supplies the lens text.
-    if (
-      layer.matches(ocrTextLayerSelector) &&
-      Array.from(layer.closest('.page')!.querySelectorAll('.textLayer')).some(
-        (official) =>
-          official.textContent?.trim() && official.getClientRects().length > 0
-      )
-    )
-      continue
+    if (prefersOfficialText(layer)) continue
     const key = `${rect.width}:${rect.height}:${layer.textContent}:${Array.from(
       layer.querySelectorAll<HTMLElement>('span')
     )

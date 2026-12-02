@@ -327,6 +327,56 @@ try {
           )
         }
         window.ocrTest = { send, messages: [], confirmed: null }
+        function openSession(payload) {
+          if (
+            payload.ocrProtocol !== 1 ||
+            JSON.stringify(payload.ocrEngines) !==
+              JSON.stringify(['mlkit-chinese-bundled', 'vision'])
+          )
+            throw new Error('OCR capability absent')
+          const confirmed = JSON.parse(
+            sessionStorage.getItem('ocr-confirmed') ?? 'null'
+          )
+          send('open', {
+            document: {
+              fileId: 'ocr-fixture',
+              format: 'pdf',
+              fileUrl: 'native-ocr-scan.pdf'
+            },
+            ocrProtocol: 1,
+            ocr: confirmed ? { enabled: true, pages: [1] } : false,
+            ...(engine
+              ? {
+                  nativeOcr: {
+                    protocol: 1,
+                    locale: 'multilingual',
+                    // Exercise the legacy Android capability as well.
+                    ...(android ? {} : { engine })
+                  }
+                }
+              : {})
+          })
+          send(
+            'restore',
+            confirmed ?? { revision: 0, data: null, progress: null }
+          )
+        }
+
+        function sendOcrResponse({ payload, requestId }) {
+          if (!engine) throw new Error('OCR request without a provider')
+          const { mimeType, locale, chunkCount, chunkIndex, imageBase64 } =
+            payload
+          if (
+            mimeType !== 'image/png' ||
+            locale !== 'multilingual' ||
+            chunkCount !== 1 ||
+            chunkIndex !== 0 ||
+            !imageBase64.startsWith('iVBOR')
+          )
+            throw new Error('Incorrect OCR PNG payload')
+          send('ocr-response', { ok: true, engine, locale, texts }, requestId)
+        }
+
         window.ReactNativeWebView = {
           postMessage(raw) {
             const message = JSON.parse(raw)
@@ -337,55 +387,9 @@ try {
             )
               throw new Error('Incorrect OCR bridge envelope')
             if (message.type === 'ready') {
-              if (
-                message.payload.ocrProtocol !== 1 ||
-                JSON.stringify(message.payload.ocrEngines) !==
-                  JSON.stringify(['mlkit-chinese-bundled', 'vision'])
-              )
-                throw new Error('OCR capability absent')
-              const confirmed = JSON.parse(
-                sessionStorage.getItem('ocr-confirmed') ?? 'null'
-              )
-              send('open', {
-                document: {
-                  fileId: 'ocr-fixture',
-                  format: 'pdf',
-                  fileUrl: 'native-ocr-scan.pdf'
-                },
-                ocrProtocol: 1,
-                ocr: confirmed ? { enabled: true, pages: [1] } : false,
-                ...(engine
-                  ? {
-                      nativeOcr: {
-                        protocol: 1,
-                        locale: 'multilingual',
-                        // Exercise the legacy Android capability as well.
-                        ...(android ? {} : { engine })
-                      }
-                    }
-                  : {})
-              })
-              send(
-                'restore',
-                confirmed ?? { revision: 0, data: null, progress: null }
-              )
+              openSession(message.payload)
             } else if (message.type === 'ocr-request') {
-              if (!engine) throw new Error('OCR request without a provider')
-              const { mimeType, locale, chunkCount, chunkIndex, imageBase64 } =
-                message.payload
-              if (
-                mimeType !== 'image/png' ||
-                locale !== 'multilingual' ||
-                chunkCount !== 1 ||
-                chunkIndex !== 0 ||
-                !imageBase64.startsWith('iVBOR')
-              )
-                throw new Error('Incorrect OCR PNG payload')
-              send(
-                'ocr-response',
-                { ok: true, engine, locale, texts },
-                message.requestId
-              )
+              sendOcrResponse(message)
             } else if (message.type === 'change') {
               const { data, revision } = message.payload
               if (data?.readerData?.ocrTexts?.[1]?.length === 3)

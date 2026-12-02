@@ -20,9 +20,10 @@ export function inspectOcrPng(
 ):
   | { width: number; height: number }
   | { code: 'OCR_INVALID_REQUEST' | 'OCR_INPUT_TOO_LARGE' } {
-  const bytes =
-    (base64.length / 4) * 3 -
-    (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0)
+  let padding = 0
+  if (base64.endsWith('==')) padding = 2
+  else if (base64.endsWith('=')) padding = 1
+  const bytes = (base64.length / 4) * 3 - padding
   if (bytes > OCR_IMAGE_BYTES) return { code: 'OCR_INPUT_TOO_LARGE' } as const
   if (bytes < 45) return { code: 'OCR_INVALID_REQUEST' } as const
   const header = toByteArray(base64.slice(0, 32))

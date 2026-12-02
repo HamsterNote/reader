@@ -14,11 +14,11 @@ export const ImageParser = {
     const content = fixture.lines.map(
       ({ text, rect: [left, top, right, bottom] }, index) => {
         const lineHeight = (bottom - top) * 420
-      const polygon: IntermediateTextPolygon = [
-        [left * 512, top * 420],
-        [right * 512, top * 420],
-        [right * 512, bottom * 420],
-        [left * 512, bottom * 420]
+        const polygon: IntermediateTextPolygon = [
+          [left * 512, top * 420],
+          [right * 512, top * 420],
+          [right * 512, bottom * 420],
+          [left * 512, bottom * 420]
         ]
         return new IntermediateText({
           id: `line-${index}`,

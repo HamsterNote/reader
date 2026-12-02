@@ -213,6 +213,7 @@ describe('WebView host diagnostics', () => {
         })
       )
       page.addEventListener('reader-host-ready', ready)
+      // eslint-disable-next-line sonarjs/code-eval -- Execute the component's generated script with a test-only window and fixed session inputs.
       new Function('window', script!)(page)
       expect(ready).toHaveBeenCalledTimes(1)
     }

@@ -109,7 +109,7 @@ function setup(
     onOcrConfig,
     post: (raw) => {
       incoming.push(JSON.parse(raw))
-      void host.handleRawMessage(raw)
+      return host.handleRawMessage(raw)
     }
   })
   return {

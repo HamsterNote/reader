@@ -58,6 +58,18 @@ type Request = {
   timer: ReturnType<typeof setTimeout>
 }
 
+function utf8ByteLength(value: string): number {
+  let bytes = 0
+  for (const char of value) {
+    const code = char.codePointAt(0)!
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code < 0x10000) bytes += 3
+    else bytes += 4
+  }
+  return bytes
+}
+
 function validateChunk(value: unknown): OcrChunk | OcrErrorCode {
   const chunk = ocrRecord(value)
   if (!chunk || chunk.mimeType !== 'image/png') return 'OCR_INVALID_REQUEST'
@@ -120,13 +132,9 @@ export function createReaderHostOcr(
       payload: result
     }
     // JSON serialized as UTF-8 by the WebView transport.
-    const byteLength = (value: string) =>
-      value.replace(/[\ud800-\udbff][\udc00-\udfff]|[^\x00-\x7f]/g, (char) =>
-        'x'.repeat(char.length === 2 ? 4 : char.charCodeAt(0) < 0x800 ? 2 : 3)
-      ).length
     if (
       result.ok &&
-      byteLength(JSON.stringify(message)) > READER_BRIDGE_MAX_MESSAGE_BYTES
+      utf8ByteLength(JSON.stringify(message)) > READER_BRIDGE_MAX_MESSAGE_BYTES
     ) {
       const code = 'OCR_RESULT_TOO_LARGE'
       message = {
@@ -166,7 +174,7 @@ export function createReaderHostOcr(
     request.recognizing = true
     const run = options.recognize
     if (!run) return failActive(request, 'OCR_UNAVAILABLE')
-    void Promise.resolve()
+    return Promise.resolve()
       .then(async () => {
         if (active !== request) return
         const result = await run(base64)
@@ -229,6 +237,63 @@ export function createReaderHostOcr(
     options.onEvent(event)
   }
 
+  const beginRequest = (id: string, count: number): Request => {
+    const request: Request = {
+      id,
+      count,
+      chunks: new Map(),
+      length: 0,
+      recognizing: false,
+      started: Date.now(),
+      timer: setTimeout(
+        () => failActive(request, 'OCR_TIMEOUT'),
+        OCR_TIMEOUT_MS
+      )
+    }
+    active = request
+    options.onDiagnostic?.({
+      engine: options.engine,
+      requestId: id,
+      phase: 'request'
+    })
+    return request
+  }
+
+  const appendChunk = (request: Request, chunk: OcrChunk) => {
+    const previous = request.chunks.get(chunk.chunkIndex)
+    if (
+      chunk.chunkCount !== request.count ||
+      (previous !== undefined && previous !== chunk.imageBase64)
+    )
+      return failActive(request, 'OCR_INVALID_REQUEST')
+    if (request.recognizing || previous !== undefined) return
+    request.length += chunk.imageBase64.length
+    if (request.length > OCR_MAX_BASE64)
+      return failActive(request, 'OCR_INPUT_TOO_LARGE')
+    request.chunks.set(chunk.chunkIndex, chunk.imageBase64)
+    if (request.chunks.size === request.count) {
+      const base64 = Array.from({ length: request.count }, (_, index) =>
+        request.chunks.get(index)
+      ).join('')
+      recognize(request, base64)
+    }
+  }
+
+  const handleRequest = (message: BridgeMessage, sequence: number) => {
+    const { requestId } = message
+    if (active?.id !== requestId) {
+      if (sequence <= requestWatermark) return
+      requestWatermark = sequence
+      if (!nativeAvailable) return fail(requestId, 'OCR_UNAVAILABLE')
+      if (active) return fail(requestId, 'OCR_BUSY')
+    }
+    const chunk = validateChunk(message.payload)
+    if (typeof chunk === 'string')
+      return active ? failActive(active, chunk) : fail(requestId, chunk)
+    const request = active ?? beginRequest(requestId, chunk.chunkCount)
+    appendChunk(request, chunk)
+  }
+
   return {
     negotiate: (message: BridgeMessage) => {
       clear()
@@ -285,55 +350,7 @@ export function createReaderHostOcr(
       }
       if (!isOcrEnabled(config)) return
       if (type === 'ocr-event') return handleEvent(message, id.sequence)
-      if (type !== 'ocr-request') return
-      if (active?.id !== requestId) {
-        if (id.sequence <= requestWatermark) return
-        requestWatermark = id.sequence
-        if (!nativeAvailable) return fail(requestId, 'OCR_UNAVAILABLE')
-        if (active) return fail(requestId, 'OCR_BUSY')
-      }
-      const chunk = validateChunk(message.payload)
-      if (typeof chunk === 'string') {
-        return active ? failActive(active, chunk) : fail(requestId, chunk)
-      }
-      if (!active) {
-        const request: Request = {
-          id: requestId,
-          count: chunk.chunkCount,
-          chunks: new Map(),
-          length: 0,
-          recognizing: false,
-          started: Date.now(),
-          timer: setTimeout(
-            () => failActive(request, 'OCR_TIMEOUT'),
-            OCR_TIMEOUT_MS
-          )
-        }
-        active = request
-        options.onDiagnostic?.({
-          engine: options.engine,
-          requestId,
-          phase: 'request'
-        })
-      }
-      const request = active
-      const previous = request.chunks.get(chunk.chunkIndex)
-      if (
-        chunk.chunkCount !== request.count ||
-        (previous !== undefined && previous !== chunk.imageBase64)
-      )
-        return failActive(request, 'OCR_INVALID_REQUEST')
-      if (request.recognizing || previous !== undefined) return
-      request.length += chunk.imageBase64.length
-      if (request.length > OCR_MAX_BASE64)
-        return failActive(request, 'OCR_INPUT_TOO_LARGE')
-      request.chunks.set(chunk.chunkIndex, chunk.imageBase64)
-      if (request.chunks.size === request.count) {
-        const base64 = Array.from({ length: request.count }, (_, index) =>
-          request.chunks.get(index)
-        ).join('')
-        recognize(request, base64)
-      }
+      if (type === 'ocr-request') handleRequest(message, id.sequence)
     }
   }
 }
