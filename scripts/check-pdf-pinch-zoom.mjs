@@ -1518,14 +1518,16 @@ try {
 
     await page.evaluate(() => sessionStorage.removeItem('pdf-progress:primary'))
     const beforeFailure = await hardReset(3, '?persistence&width=640')
-    await page.evaluate(() =>
-      window.pdfPinchHarness.setLayoutProgress({
-        pageNumber: 2,
-        textId: 'missing',
-        text: 'missing',
-        offset: 100000,
-        pdfZoom: { scale: 1.2, baseline: 0.6 }
-      })
+    const invalidProgress = {
+      pageNumber: 2,
+      textId: 'missing',
+      text: 'missing',
+      offset: 100000,
+      pdfZoom: { scale: 1.2, baseline: 0.6 }
+    }
+    await page.evaluate(
+      (progress) => window.pdfPinchHarness.setLayoutProgress(progress),
+      invalidProgress
     )
     await page
       .getByRole('alert')
@@ -1564,6 +1566,83 @@ try {
       restoredWidth: afterFailure.pages[1].width,
       restoredScrollTop: afterFailure.scrollTop,
       clampedWidth
+    })
+
+    await page.addInitScript(() =>
+      sessionStorage.removeItem('pdf-progress:primary')
+    )
+    const stable = await hardReset(3, '?persistence&width=640')
+    near(stable.pages[1].width, 640, 1, 'stable width before active wheel')
+    const during = await page.evaluate(async (progress) => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const bounds = container.getBoundingClientRect()
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -100,
+          clientX: bounds.left + 360,
+          clientY: bounds.top + 380
+        })
+      )
+      // Read after the zoom frame and send progress before wheel idle.
+      await new Promise(requestAnimationFrame)
+      const active = container.hasAttribute('data-pdf-zooming')
+      const { scrollTop, scrollLeft, pages } = window.pdfPinchHarness.metrics()
+      window.pdfPinchHarness.setLayoutProgress(progress)
+      return { active, width: pages[1].width, scrollTop, scrollLeft }
+    }, invalidProgress)
+    assert(during.active, 'wheel gesture is active before late progress')
+    assert(during.width > stable.pages[1].width, 'wheel changes page width')
+    assert.notEqual(
+      during.scrollTop,
+      stable.scrollTop,
+      'wheel changes vertical scroll'
+    )
+    assert.notEqual(
+      during.scrollLeft,
+      stable.scrollLeft,
+      'wheel changes horizontal scroll'
+    )
+    await page
+      .getByRole('alert')
+      .getByText('文字位置无法定位，原数据已保留')
+      .waitFor()
+    const rolledBack = await metrics()
+    near(
+      rolledBack.pages[1].width,
+      stable.pages[1].width,
+      1,
+      'failed restore rolls back active wheel page width'
+    )
+    near(
+      rolledBack.scrollTop,
+      stable.scrollTop,
+      1,
+      'failed restore rolls back active wheel vertical scroll'
+    )
+    near(
+      rolledBack.scrollLeft,
+      stable.scrollLeft,
+      1,
+      'failed restore rolls back active wheel horizontal scroll'
+    )
+    report.cases.push({
+      case: 'HAM-439 invalid late text anchor during wheel zoom',
+      stable: {
+        width: stable.pages[1].width,
+        scrollTop: stable.scrollTop,
+        scrollLeft: stable.scrollLeft
+      },
+      during,
+      rolledBack: {
+        width: rolledBack.pages[1].width,
+        scrollTop: rolledBack.scrollTop,
+        scrollLeft: rolledBack.scrollLeft
+      }
     })
   }
 

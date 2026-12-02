@@ -2001,38 +2001,57 @@ export const PdfDocumentViewer = forwardRef<
       : null
   }, [captureModeSwitchPosition])
 
-  const restoreNavigationZoom = (stored: ReaderPdfLayoutZoom | undefined) => {
+  const prepareNavigationViewport = (
+    stored: ReaderPdfLayoutZoom | undefined
+  ) => {
     const viewer = viewerRef.current
+    const container = containerRef.current
+    if (!viewer || !container) return
+    const document = documentRef.current
     const options = progressOptions.current
-    const zoom = normalizePdfLayoutZoom(stored)
-    if (
-      !viewer ||
-      !zoom ||
-      initializedSource.current !== options.source ||
-      options.fitWidth ||
-      options.scale !== undefined ||
-      pendingScale.current !== undefined
-    )
-      return
-    if (gestureActiveRef.current) pinchZoomRef.current?.cancel()
-    const originalScale = viewer.currentScale
-    const originalBaseline = baselineScaleRef.current
-    const originalWidthMode = widthScaleMode.current
-    const generation = zoomCommandGeneration.current
-    widthScaleMode.current = undefined
-    if (Math.abs(viewer.currentScale - zoom.scale) > 0.001)
-      viewer.currentScale = zoom.scale
-    baselineScaleRef.current = zoom.baseline
-    pinchZoomRef.current?.syncTouchAction()
-    return () => {
-      // A newer zoom also owns the scroll position in its new geometry.
-      if (zoomCommandGeneration.current !== generation) return false
-      widthScaleMode.current = originalWidthMode
-      if (viewer.currentScale !== originalScale)
-        viewer.currentScale = originalScale
-      baselineScaleRef.current = originalBaseline
+    const canRestoreZoom =
+      initializedSource.current === options.source &&
+      !options.fitWidth &&
+      options.scale === undefined &&
+      pendingScale.current === undefined
+    const zoom = canRestoreZoom ? normalizePdfLayoutZoom(stored) : undefined
+    if (zoom && gestureActiveRef.current) pinchZoomRef.current?.cancel()
+    const original = {
+      scale: viewer.currentScale,
+      baseline: baselineScaleRef.current,
+      widthMode: widthScaleMode.current,
+      generation: zoomCommandGeneration.current,
+      top: container.scrollTop,
+      left: container.scrollLeft
+    }
+    if (zoom) {
+      widthScaleMode.current = undefined
+      if (Math.abs(viewer.currentScale - zoom.scale) > 0.001)
+        viewer.currentScale = zoom.scale
+      baselineScaleRef.current = zoom.baseline
       pinchZoomRef.current?.syncTouchAction()
-      return true
+    }
+    return () => {
+      if (
+        documentRef.current !== document ||
+        progressOptions.current.source !== options.source ||
+        viewerRef.current !== viewer ||
+        containerRef.current !== container
+      )
+        return
+      // A newer zoom owns both scale and scroll in its new geometry.
+      if (!zoom || zoomCommandGeneration.current === original.generation) {
+        if (zoom) {
+          widthScaleMode.current = original.widthMode
+          if (viewer.currentScale !== original.scale)
+            viewer.currentScale = original.scale
+          baselineScaleRef.current = original.baseline
+          pinchZoomRef.current?.syncTouchAction()
+        }
+        container.scrollTop = original.top
+        container.scrollLeft = original.left
+      }
+      restoredPosition.current = null
     }
   }
   /**
@@ -2048,26 +2067,7 @@ export const PdfDocumentViewer = forwardRef<
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation superseded', 'AbortError')
     )
-    const original = {
-      top: containerRef.current?.scrollTop ?? 0,
-      left: containerRef.current?.scrollLeft ?? 0
-    }
-    const source = progressOptions.current.source
-    const undoZoom = restoreNavigationZoom(options.pdfZoom)
-    const rollback = () => {
-      const container = containerRef.current
-      if (
-        documentRef.current !== originalDocument ||
-        progressOptions.current.source !== source ||
-        !container
-      )
-        return
-      if (undoZoom?.() !== false) {
-        container.scrollTop = original.top
-        container.scrollLeft = original.left
-      }
-      restoredPosition.current = null
-    }
+    const rollback = prepareNavigationViewport(options.pdfZoom)
     restoredPosition.current = {
       anchor,
       publishProgress: options.publishProgress ?? false
@@ -2082,7 +2082,7 @@ export const PdfDocumentViewer = forwardRef<
           pendingAnchor.current.awaitingLayout
         if (pendingAnchor.current?.anchor === anchor)
           pendingAnchor.current = null
-        rollback()
+        rollback?.()
         const error = new Error(
           awaitingLayout
             ? 'PDF 布局就绪超时（10 秒），原位置已保留'
@@ -2113,7 +2113,7 @@ export const PdfDocumentViewer = forwardRef<
         fail: (error) => {
           stopLayout()
           clearTimeout(timeout)
-          rollback()
+          rollback?.()
           reject(error)
         }
       }
