@@ -158,6 +158,41 @@ async function verifyVisionTouchHighlight(page) {
   await expect(
     page.locator('.hamster-reader__pdf-selection-preview path')
   ).toBeVisible()
+  const handle = await page
+    .getByRole('button', { name: '拖动以调整选区终点' })
+    .boundingBox()
+  assert(handle)
+  const target = await line.evaluate((span) => {
+    const glyph = document.createRange()
+    glyph.setStart(span.firstChild, 5)
+    glyph.setEnd(span.firstChild, 6)
+    const { left, width } = glyph.getBoundingClientRect()
+    const box = span.getBoundingClientRect()
+    return { x: left + width / 2, y: box.top + box.height / 2 }
+  })
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }
+    ]
+  })
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [target]
+  })
+  const lens = page.getByTestId('range-magnifier')
+  await expect(lens).toBeVisible()
+  const copiedLine = lens.getByText('OCR TEST 123', { exact: true })
+  console.log(
+    `Vision OCR lens during drag ${JSON.stringify(await lens.evaluate((element) => ({ text: element.textContent, textMode: element.dataset.text, visibleCanvas: Boolean(element.querySelector('canvas:not([hidden])')) })))}`
+  )
+  await expect(copiedLine).toBeVisible({ timeout: 3000 })
+  await expect(copiedLine).toHaveCSS('color', 'rgb(17, 17, 17)')
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchCancel',
+    touchPoints: []
+  })
+  await expect(lens).toBeHidden()
   await toolbar.getByRole('button', { name: '高亮', exact: true }).tap()
   await expect(page.getByRole('toolbar', { name: '高亮操作' })).toBeVisible()
   await expect
@@ -185,7 +220,7 @@ async function verifyVisionTouchHighlight(page) {
     page.locator('.hamster-reader__pdf-highlight-rect path')
   ).toBeVisible({ timeout: 30_000 })
   console.log(
-    'PASS simulated iOS Vision touch long press, Reader handles and preview, persisted OCR highlight restored after reload'
+    'PASS simulated iOS Vision touch long press, OCR text magnifier during handle drag, persisted OCR highlight restored after reload'
   )
 }
 

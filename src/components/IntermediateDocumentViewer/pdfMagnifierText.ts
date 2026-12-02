@@ -7,7 +7,7 @@ import {
 
 export type PdfMagnifierFocus = TextMagnifierFocus
 
-// Only PDF.js-generated text presentation is copied, never PDF annotations,
+// Only PDF.js and OCR text presentation is copied, never PDF annotations,
 // images, SVG highlights, event handlers or publication attributes.
 const TEXT_PROPERTIES = [
   'display',
@@ -33,6 +33,7 @@ const caches = new WeakMap<
   HTMLElement,
   Map<HTMLElement, { key: string; copy: HTMLElement }>
 >()
+const ocrTextLayerSelector = '.hamster-reader__pdf-ocr-text-layer'
 
 function copyText(source: HTMLElement): HTMLElement {
   const doc = source.ownerDocument
@@ -68,7 +69,9 @@ export function renderPdfMagnifierText(
   const radius = TEXT_LENS_SIZE_PX / (2 * TEXT_LENS_MAGNIFICATION)
   const previous = caches.get(output)
   const next = new Map<HTMLElement, { key: string; copy: HTMLElement }>()
-  const layers = source.querySelectorAll<HTMLElement>('.page .textLayer')
+  const layers = source.querySelectorAll<HTMLElement>(
+    `.page :is(.textLayer, ${ocrTextLayerSelector})`
+  )
   for (const layer of layers) {
     const rect = layer.getBoundingClientRect()
     if (
@@ -79,6 +82,16 @@ export function renderPdfMagnifierText(
       rect.bottom < point.clientY - radius ||
       rect.top > point.clientY + radius ||
       layer.closest<HTMLElement>('.page')?.style.display === 'none'
+    )
+      continue
+    // OCR supplies the text for scanned pages. On mixed pages the visible
+    // PDF.js layer already supplies the lens text.
+    if (
+      layer.matches(ocrTextLayerSelector) &&
+      Array.from(layer.closest('.page')!.querySelectorAll('.textLayer')).some(
+        (official) =>
+          official.textContent?.trim() && official.getClientRects().length > 0
+      )
     )
       continue
     const key = `${rect.width}:${rect.height}:${layer.textContent}:${Array.from(
