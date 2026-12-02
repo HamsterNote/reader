@@ -1,3 +1,18 @@
+## [4.0.0] - 2026-12-01
+
+### Breaking Changes
+
+- Comment storage writes `{ version: 3, comments: ReaderCommentDocument[] }` with one HNN envelope per comment. The plain-text body is stored as ProseMirror paragraphs under `notes`, and highlight bindings, reply relationships and timestamps are stored in the `comment` extension. The decoder reads v2 snapshots and legacy Demo comment maps. The next successful save writes v3.
+- The `onCommentsChange` contract now uses the exported `ReaderCommentsChangeHandler` type and supports returning a promise for async persistence. Hosts that save asynchronously should return the save promise so the sidebar can report errors and retain failed drafts.
+
+### Added
+
+- Reader has a controlled right-side comment sidebar for PDF layout, PDF text and EPUB, with highlight navigation, replies, editing and confirmed subtree deletion. The public API exports `ReaderCommentStorage`, `createReaderCommentStorage`, and codecs for HNN records and v3 snapshots.
+
+### Changed
+
+- The runtime dependency `@hamster-note/components` is pinned to npm registry version `0.4.0-beta.0`.
+
 ## 3.0.4
 
 - Preserve PDF navigation while its container has no layout; wait for measured geometry, retain position and show a visible error on the 10s deadline. Upstreams the existing WebBase 3.0.2 patch before dependency migration.
@@ -30,12 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
-- Comment storage now writes v3 snapshots with one HNN envelope per comment and plain-text ProseMirror paragraphs under `notes`. The reader can load v2 snapshots and legacy Demo comment maps.
 - Reader 3.0.0 将 painting 改为必选 peer，范围 `^0.8.4 || ^0.9.0`；宿主需显式安装其一。0.9.0 相对 0.8.4 仅版本字段不同，公开 API 一致。
 
 ### Added
 
-- Reader has a controlled right-side comment sidebar for PDF layout, PDF text and EPUB, with async save feedback, highlight navigation, replies, editing and confirmed subtree deletion. The public API includes a storage adapter and HNN codecs.
 - Reader 3.0.0：复用 painting 0.9.0 的公开工具栏、文件菜单和分栏布局，加入内置目录；保留自定义/禁用底栏。
 - ReaderFileSession / ReaderFileWorkspace：等待保存 ACK、按文件与栏恢复位置、按引用释放源资源，加载/恢复失败走宿主重载回退。
 - 可选的同 WebView 会话替换入口：保留容器，隔离新旧 v1 会话和迟到回执。
