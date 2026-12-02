@@ -3,6 +3,9 @@ import type { RefObject } from 'react'
 import { createWordRangeFromCaret } from '../components/selection/wordRange'
 import { PdfRangeRetention, snapshotPdfRange } from './pdfRangeRetention'
 
+const textLayerSelector = ':is(.textLayer, .hamster-reader__pdf-ocr-text-layer)'
+const selectableSpanSelector = `${textLayerSelector} [data-selection-start-offset]`
+
 /** Clear only this reader's native text selection, never another reader/editor. */
 export function clearPdfNativeSelection(root: HTMLElement): void {
   const selection = root.ownerDocument.getSelection()
@@ -76,7 +79,7 @@ function nearestPdfSpan(root: HTMLElement, x: number, y: number) {
   let distance = Infinity
   let span: HTMLElement | null = null
   for (const candidate of root.querySelectorAll<HTMLElement>(
-    '.page .textLayer [data-selection-start-offset]'
+    `.page ${selectableSpanSelector}`
   )) {
     const page = candidate.closest<HTMLElement>('.page')
     if (!page || page.style.display === 'none') continue
@@ -152,11 +155,10 @@ export function pdfCaretAtPoint(
     .elementsFromPoint(x, y)
     .find(
       (element) =>
-        root.contains(element) &&
-        element.closest('.textLayer [data-selection-start-offset]')
+        root.contains(element) && element.closest(selectableSpanSelector)
     )
   const span =
-    hit?.closest<HTMLElement>('.textLayer [data-selection-start-offset]') ??
+    hit?.closest<HTMLElement>(selectableSpanSelector) ??
     (nearest ? nearestPdfSpan(root, x, y) : null)
   if (!span || !root.contains(span)) return null
   const page = span.closest<HTMLElement>('.page')
@@ -317,7 +319,7 @@ export function usePdfTouchSelection({
       if (
         root.dataset.pdfTouchSelection &&
         enabled &&
-        (event.target as Element).closest('.textLayer')
+        (event.target as Element).closest(textLayerSelector)
       )
         event.preventDefault()
     }

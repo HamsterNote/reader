@@ -114,6 +114,81 @@ async function verifySelection(page) {
   assert.equal(blankHit, false)
 }
 
+async function verifyVisionTouchHighlight(page) {
+  const line = page.getByTestId('pdf-ocr-page-1').getByText('OCR TEST 123')
+  const point = await line.evaluate((node) => {
+    const range = document.createRange()
+    range.setStart(node.firstChild, 1)
+    range.setEnd(node.firstChild, 2)
+    const glyph = range.getBoundingClientRect()
+    const span = node.getBoundingClientRect()
+    const x = glyph.left + glyph.width / 2
+    const y =
+      (Math.max(glyph.top, span.top) + Math.min(glyph.bottom, span.bottom)) / 2
+    return {
+      x,
+      y,
+      hit: document.elementFromPoint(x, y)?.closest('[data-ocr]')?.textContent
+    }
+  })
+  assert.equal(point.hit, 'OCR TEST 123')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: point.x, y: point.y }]
+  })
+  await page.waitForTimeout(600)
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: []
+  })
+  const toolbar = page.getByRole('toolbar', { name: '选区操作' })
+  const state = await line.evaluate((node) => ({
+    nativeRangeCount: getSelection().rangeCount,
+    userSelect: getComputedStyle(node).userSelect,
+    toolbar: Boolean(document.querySelector('[aria-label="选区操作"]'))
+  }))
+  console.log(
+    `Vision OCR after touch long press ${JSON.stringify({ hit: point.hit, ...state })}`
+  )
+  await expect(toolbar).toBeVisible({ timeout: 3000 })
+  assert.equal(state.userSelect, 'none')
+  assert.equal(state.nativeRangeCount, 0)
+  await expect(page.locator('[data-range-handle-circle]')).toHaveCount(2)
+  await expect(
+    page.locator('.hamster-reader__pdf-selection-preview path')
+  ).toBeVisible()
+  await toolbar.getByRole('button', { name: '高亮', exact: true }).tap()
+  await expect(page.getByRole('toolbar', { name: '高亮操作' })).toBeVisible()
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        JSON.parse(
+          sessionStorage.getItem('ocr-confirmed')
+        ).data.annotations?.ranges?.map(({ text }) => text)
+      )
+    )
+    .toEqual(['OCR'])
+  const savedRange = await page.evaluate(() => {
+    const { text, start, end, rectsBySelectionId } = JSON.parse(
+      sessionStorage.getItem('ocr-confirmed')
+    ).data.annotations.ranges[0]
+    return { text, start, end, rectCount: rectsBySelectionId['page-1']?.length }
+  })
+  assert.equal(savedRange.start.selectionId, 'page-1')
+  assert.equal(savedRange.end.selectionId, 'page-1')
+  assert.equal(savedRange.end.offset - savedRange.start.offset, 3)
+  assert(savedRange.rectCount > 0)
+  console.log(`Saved Vision OCR highlight ${JSON.stringify(savedRange)}`)
+  await page.reload()
+  await expect(
+    page.locator('.hamster-reader__pdf-highlight-rect path')
+  ).toBeVisible({ timeout: 30_000 })
+  console.log(
+    'PASS simulated iOS Vision touch long press, Reader handles and preview, persisted OCR highlight restored after reload'
+  )
+}
+
 let browser
 let staged
 try {
@@ -179,7 +254,8 @@ try {
   async function verifyWebviewHost(engine) {
     const android = engine === 'mlkit-chinese-bundled'
     const webview = await browser.newPage({
-      viewport: { width: 920, height: 900 }
+      viewport: { width: 920, height: 900 },
+      hasTouch: engine === 'vision'
     })
     if (packaged && engine) await webview.context().setOffline(true)
     webview.on('pageerror', (error) => errors.push(error.message))
@@ -397,6 +473,7 @@ try {
       await webview.reload()
       await verifySelection(webview)
       assert.equal(await countRequests(), 0)
+      await verifyVisionTouchHighlight(webview)
     }
     await webview.close()
     console.log(

@@ -40,6 +40,7 @@ export function PdfOcrTextLayer({
   }
   return (
     <div
+      className='hamster-reader__pdf-ocr-text-layer'
       data-testid={`pdf-ocr-page-${pageNumber}`}
       style={{
         position: 'absolute',
@@ -65,7 +66,6 @@ export function PdfOcrTextLayer({
           if (!element) return
           element.dataset.selectionStartOffset = String(offsets.get(text))
           element.style.pointerEvents = 'auto'
-          element.style.userSelect = 'text'
           element.style.outline = debug ? '1px solid red' : ''
         }}
       />

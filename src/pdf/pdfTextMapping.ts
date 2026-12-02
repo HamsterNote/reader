@@ -108,7 +108,10 @@ export function enhanceTextLayer(
   textLayerDiv: HTMLElement,
   page: CanonicalPageText
 ): boolean {
-  const spans = Array.from(textLayerDiv.querySelectorAll<HTMLElement>('span'))
+  // OCR spans are already mapped against the page's combined canonical text.
+  const spans = Array.from(
+    textLayerDiv.querySelectorAll<HTMLElement>('span:not([data-ocr])')
+  )
   // DOM regrouping can turn an enhanced leaf into a wrapper. Remove stale
   // mappings before matching so endpoints always resolve to current leaves.
   for (const element of [textLayerDiv, ...spans]) {
