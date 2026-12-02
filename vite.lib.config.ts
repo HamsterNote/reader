@@ -6,9 +6,9 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     lib: {
-      entry: 'src/index.ts',
+      entry: { index: 'src/index.ts', lan: 'src/lan/index.ts' },
       formats: ['es'],
-      fileName: 'index',
+      fileName: (_format, name) => `${name}.js`,
       cssFileName: 'style'
     },
     rollupOptions: {
