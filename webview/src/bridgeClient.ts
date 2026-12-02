@@ -18,6 +18,20 @@ import {
   type BridgeRestorePayload
 } from '../../src/bridge/protocol'
 import { READER_BRIDGE_SOURCE_TOKEN_FIELD } from '../../src/host/bridgeTransport'
+import {
+  OCR_ENGINE,
+  OCR_ENGINES,
+  OCR_LOCALE,
+  OCR_PROTOCOL,
+  isOcrEngine,
+  ocrRecord,
+  parseOcrConfig,
+  type OcrConfig,
+  type OcrEngine,
+  type OcrEvent
+} from '../../src/bridge/ocrProtocol'
+import type { ReaderExtraOcr } from '../../src/types/readerOcr'
+import { createOcrBridgeClient } from './ocrBridgeClient'
 
 export type WebBridgeTimers = {
   readonly setTimeout: (callback: () => void, ms: number) => unknown
@@ -38,6 +52,7 @@ export type WebBridgeOptions = {
   readonly retryTimeoutMs?: number
   readonly timers?: WebBridgeTimers
   readonly onOpen?: (payload: BridgeOpenPayload) => void
+  readonly onOcrConfig?: (ocr: OcrConfig | undefined) => void
   readonly onRestore?: (payload: BridgeRestorePayload) => void
   readonly onError?: (payload: BridgeErrorPayload) => void
   readonly onDispose?: () => void
@@ -56,6 +71,9 @@ export type WebBridgeOptions = {
 }
 
 export type WebBridgeClient = {
+  readonly getOcrProvider: () => ReaderExtraOcr | undefined
+  readonly getOcrEngine: () => OcrEngine | undefined
+  readonly sendOcrEvent: (event: OcrEvent) => void
   readonly start: () => void
   readonly handleMessage: (raw: unknown) => void
   readonly reportDocumentReady: () => void
@@ -124,6 +142,8 @@ export function createWebBridgeClient(
   let draining = false
   let drainGeneration = 0
   let quiescedWhileFrozen = false
+  let ocrNegotiated = false
+  let ocrEngine: OcrEngine | undefined
 
   const setDraining = (value: boolean): void => {
     if (draining === value) return
@@ -231,6 +251,8 @@ export function createWebBridgeClient(
     }
   }
 
+  const ocr = createOcrBridgeClient(timers, buildMessage, post, () => ocrEngine)
+
   const clearRetry = (): void => {
     if (retryHandle !== undefined) {
       timers.clearTimeout(retryHandle)
@@ -289,7 +311,12 @@ export function createWebBridgeClient(
   const start = (): void => {
     if (started || closed) return
     started = true
-    post(buildMessage('ready', {}))
+    post(
+      buildMessage('ready', {
+        ocrProtocol: OCR_PROTOCOL,
+        ocrEngines: OCR_ENGINES
+      })
+    )
   }
 
   const resync = (): void => {
@@ -298,7 +325,102 @@ export function createWebBridgeClient(
     inFlight = null
     revision = null
     started = true
-    post(buildMessage('ready', {}))
+    ocr.cancel()
+    ocrNegotiated = false
+    ocrEngine = undefined
+    post(
+      buildMessage('ready', {
+        ocrProtocol: OCR_PROTOCOL,
+        ocrEngines: OCR_ENGINES
+      })
+    )
+  }
+
+  const handleFlushCommand = (
+    command: BridgeCommandPayload,
+    requestId: string
+  ): void => {
+    // 宿主准备关闭：先冻结输入并等当前手势提交（onQuiesce），再冲刷
+    // 全部未确认写入；全部 ack 后回 ready，才允许宿主 dispose。
+    const token = ++drainGeneration
+    const retry = draining
+    setDraining(true)
+    ocr.cancel()
+    const report = (stage: BridgeDrainStage) => {
+      if (!command.drainStatus || closed || token !== drainGeneration) return
+      post(
+        buildMessage('drain-status', {
+          flushRequestId: requestId,
+          stage,
+          inputFrozen: draining,
+          revision,
+          pending:
+            (inFlight ? 1 : 0) +
+            (pendingChange ? 1 : 0) +
+            (pendingProgress ? 1 : 0)
+        } satisfies BridgeDrainStatus)
+      )
+    }
+    report('input-quiescence')
+    waitForQuiesce(report).then((quiesced) => {
+      if (closed || token !== drainGeneration) return
+      if (!quiesced) {
+        post(
+          buildMessage('error', {
+            code: 'ENGINE_FAILURE',
+            message: '关闭前输入未静默，已取消关闭'
+          })
+        )
+        return
+      }
+      quiescedWhileFrozen = true
+      report('host-ack')
+      const pending = flushPendingNow(DEFAULT_FLUSH_TIMEOUT_MS)
+      // A retry replays the same requestId now, rather than waiting for
+      // its unrelated 3s resend timer to beat the 2s flush barrier.
+      if (retry && inFlight) options.post(inFlight.raw)
+      return pending.then((saved) => {
+        if (closed || token !== drainGeneration) return
+        if (saved) {
+          report('complete')
+          post(
+            buildMessage(
+              'ready',
+              command.drainStatus
+                ? {
+                    flushRequestId: requestId
+                  }
+                : {}
+            )
+          )
+        } else {
+          post(
+            buildMessage('error', {
+              code: 'ENGINE_FAILURE',
+              message: '关闭前仍有未确认写入，已取消关闭'
+            })
+          )
+        }
+      })
+    })
+  }
+
+  const handleCommand = (payload: BridgeCommandPayload, requestId: string) => {
+    if (payload?.name === BRIDGE_COMMAND_FLUSH) {
+      handleFlushCommand(payload, requestId)
+    } else if (payload?.name === BRIDGE_COMMAND_RESUME) {
+      drainGeneration++
+      setDraining(false)
+    }
+  }
+
+  const applyOcrConfig = (raw: unknown) => {
+    const payload = ocrRecord(raw)
+    if (!ocrNegotiated || !payload) return
+    const config = parseOcrConfig(payload.ocr)
+    if (payload.ocr !== undefined && config === undefined) return
+    options.onOcrConfig?.(config)
+    ocr.cancel()
   }
 
   const handleMessage = (raw: unknown): void => {
@@ -310,7 +432,21 @@ export function createWebBridgeClient(
 
     switch (message.type) {
       case 'open': {
-        options.onOpen?.(message.payload as BridgeOpenPayload)
+        const payload = message.payload as BridgeOpenPayload
+        ocrNegotiated =
+          payload?.document?.format === 'pdf' &&
+          payload.ocrProtocol === OCR_PROTOCOL
+        ocrEngine = ocrNegotiated ? negotiatedOcrEngine(payload) : undefined
+        options.onOpen?.(payload)
+        ocr.cancel()
+        break
+      }
+      case 'ocr-response': {
+        if (ocrEngine) ocr.receive(message)
+        break
+      }
+      case 'ocr-config': {
+        applyOcrConfig(message.payload)
         break
       }
       case 'restore': {
@@ -334,79 +470,15 @@ export function createWebBridgeClient(
         break
       }
       case 'command': {
-        const command = message.payload as BridgeCommandPayload
-        if (command?.name === BRIDGE_COMMAND_FLUSH) {
-          // 宿主准备关闭：先冻结输入并等当前手势提交（onQuiesce），再冲刷
-          // 全部未确认写入；全部 ack 后回 ready，才允许宿主 dispose。
-          const token = ++drainGeneration
-          const retry = draining
-          setDraining(true)
-          const report = (stage: BridgeDrainStage) => {
-            if (!command.drainStatus || closed || token !== drainGeneration)
-              return
-            post(
-              buildMessage('drain-status', {
-                flushRequestId: message.requestId,
-                stage,
-                inputFrozen: draining,
-                revision,
-                pending:
-                  (inFlight ? 1 : 0) +
-                  (pendingChange ? 1 : 0) +
-                  (pendingProgress ? 1 : 0)
-              } satisfies BridgeDrainStatus)
-            )
-          }
-          report('input-quiescence')
-          waitForQuiesce(report).then((quiesced) => {
-            if (closed || token !== drainGeneration) return
-            if (!quiesced) {
-              post(
-                buildMessage('error', {
-                  code: 'ENGINE_FAILURE',
-                  message: '关闭前输入未静默，已取消关闭'
-                })
-              )
-              return
-            }
-            quiescedWhileFrozen = true
-            report('host-ack')
-            const pending = flushPendingNow(DEFAULT_FLUSH_TIMEOUT_MS)
-            // A retry replays the same requestId now, rather than waiting for
-            // its unrelated 3s resend timer to beat the 2s flush barrier.
-            if (retry && inFlight) options.post(inFlight.raw)
-            return pending.then((saved) => {
-              if (closed || token !== drainGeneration) return
-              if (saved) {
-                report('complete')
-                post(
-                  buildMessage(
-                    'ready',
-                    command.drainStatus
-                      ? {
-                          flushRequestId: message.requestId
-                        }
-                      : {}
-                  )
-                )
-              } else {
-                post(
-                  buildMessage('error', {
-                    code: 'ENGINE_FAILURE',
-                    message: '关闭前仍有未确认写入，已取消关闭'
-                  })
-                )
-              }
-            })
-          })
-        } else if (command?.name === BRIDGE_COMMAND_RESUME) {
-          drainGeneration++
-          setDraining(false)
-        }
+        handleCommand(
+          message.payload as BridgeCommandPayload,
+          message.requestId
+        )
         break
       }
       case 'dispose': {
         closed = true
+        ocr.cancel()
         clearRetry()
         pendingChange = null
         pendingProgress = null
@@ -422,6 +494,12 @@ export function createWebBridgeClient(
   }
 
   return {
+    getOcrProvider: () => (ocrEngine ? ocr.provider : undefined),
+    getOcrEngine: () => ocrEngine,
+    sendOcrEvent: (event) => {
+      if (ocrNegotiated && !closed && !draining)
+        post(buildMessage('ocr-event', event))
+    },
     start,
     reportDocumentReady: () => {
       if (!closed) post(buildMessage('document-ready', {}))
@@ -446,6 +524,7 @@ export function createWebBridgeClient(
     resync,
     dispose: () => {
       closed = true
+      ocr.cancel()
       clearRetry()
       pendingChange = null
       pendingProgress = null
@@ -460,6 +539,14 @@ export function createWebBridgeClient(
     },
     flushPending: flushPendingNow
   }
+}
+
+function negotiatedOcrEngine(payload: BridgeOpenPayload) {
+  const capability = payload.nativeOcr
+  if (capability?.protocol !== OCR_PROTOCOL || capability.locale !== OCR_LOCALE)
+    return undefined
+  if (capability.engine === undefined) return OCR_ENGINE
+  return isOcrEngine(capability.engine) ? capability.engine : undefined
 }
 
 function safeParse(raw: string): unknown {

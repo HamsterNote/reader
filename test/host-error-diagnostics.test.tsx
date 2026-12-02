@@ -10,6 +10,7 @@ import { ReaderDataStore } from '../src/host/readerDataStore'
 import type { HostDocumentRecord } from '../src/host/readerDataStore'
 
 const native = vi.hoisted(() => ({
+  platform: 'ios',
   props: {} as WebViewProps,
   mounts: 0,
   dispose: vi.fn(),
@@ -38,6 +39,11 @@ vi.mock('react-native', () => {
     }) => <button onClick={onPress}>{children}</button>,
     ActivityIndicator: () => <span>loading</span>,
     AppState: { addEventListener: () => ({ remove: vi.fn() }) },
+    Platform: {
+      get OS() {
+        return native.platform
+      }
+    },
     Alert: { alert: vi.fn() },
     Linking: { openURL: vi.fn() },
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} }
@@ -58,8 +64,14 @@ vi.mock('react-native-webview', async () => {
 })
 
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'test-id' }))
+vi.mock('../app/modules/reader-pdf', () => ({
+  readerOcrModule: null,
+  readerPdfModule: null
+}))
 vi.mock('../src/host/readerHostSession', () => ({
   createReaderHostSession: () => ({
+    configureOcr: vi.fn(),
+    resetOcr: vi.fn(),
     handleRawMessage: native.handleRawMessage,
     dispose: native.dispose
   })
@@ -70,6 +82,7 @@ beforeEach(() => {
   vi.stubGlobal('__DEV__', true)
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   native.mounts = 0
+  native.platform = 'ios'
 })
 
 afterEach(() => {
@@ -175,6 +188,37 @@ const navigation = {
 }
 
 describe('WebView host diagnostics', () => {
+  it.each(['android', 'ios'])(
+    'injects the reader bootstrap at the expected load phase on %s',
+    (platform) => {
+      native.platform = platform
+      renderHost()
+      const script =
+        platform === 'android'
+          ? native.props.injectedJavaScript
+          : native.props.injectedJavaScriptBeforeContentLoaded
+      const unusedPhase =
+        platform === 'android'
+          ? native.props.injectedJavaScriptBeforeContentLoaded
+          : native.props.injectedJavaScript
+      expect(unusedPhase).toBeUndefined()
+      expect(script).toBeDefined()
+      const page = new EventTarget() as EventTarget & {
+        __READER_HOST__?: unknown
+      }
+      const ready = vi.fn(() =>
+        expect(page.__READER_HOST__).toEqual({
+          sessionId: 'test-id',
+          sourceToken: 'test-id'
+        })
+      )
+      page.addEventListener('reader-host-ready', ready)
+      // eslint-disable-next-line sonarjs/code-eval -- Execute the component's generated script with a test-only window and fixed session inputs.
+      new Function('window', script!)(page)
+      expect(ready).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it.each([
     [
       'onError',

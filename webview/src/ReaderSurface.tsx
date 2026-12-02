@@ -1,5 +1,8 @@
-import { useRef, useState, type Ref } from 'react'
-import type { IntermediateDocument } from '@hamster-note/types'
+import { useMemo, useRef, useState, type Ref } from 'react'
+import type {
+  IntermediateDocument,
+  IntermediateText
+} from '@hamster-note/types'
 import { Reader, type ReaderProgressHandle } from '../../src/components/Reader'
 import type { ReaderEngineSource } from '../../src/types/engineSource'
 import type { ReaderSelectionRef } from '../../src/types/selection'
@@ -8,6 +11,19 @@ import type { ReaderSnapshot } from '../../src/host/readerSnapshot'
 import { serializeReaderSnapshot } from '../../src/host/readerSnapshot'
 import { removeHighlightFromComments } from '../../src/storage/commentStorage'
 import { CommentPanel } from './LegacyCommentPanel'
+import type { ReaderExtraOcr } from '../../src/types/readerOcr'
+import {
+  isOcrErrorCode,
+  ocrRecord,
+  VISION_OCR_ENGINE,
+  type OcrConfig,
+  type OcrEngine,
+  type OcrEvent
+} from '../../src/bridge/ocrProtocol'
+import {
+  markLegacyNormalizedOcrBlock,
+  OCR_ERRORS
+} from '../../src/bridge/ocrPage'
 
 export function ReaderSurface({
   source,
@@ -17,7 +33,11 @@ export function ReaderSurface({
   progressRef,
   onEngineDisposal,
   onEngineError,
-  onEngineReady
+  onEngineReady,
+  ocr,
+  ocrEngine,
+  extraOCR,
+  onOcrEvent
 }: {
   readonly onEngineReady?: () => void
   readonly onEngineError?: (error: Error) => void
@@ -27,8 +47,22 @@ export function ReaderSurface({
   readonly document: IntermediateDocument
   readonly initial: ReaderSnapshot
   readonly onChange: (data: Record<string, unknown>) => void
+  readonly ocr?: OcrConfig
+  readonly ocrEngine?: OcrEngine
+  readonly extraOCR?: ReaderExtraOcr
+  readonly onOcrEvent?: (event: OcrEvent) => void
 }) {
   const [snapshot, setSnapshot] = useState(initial)
+  const cachedOcr = snapshot.data.ocrTexts
+  const ocrTexts = useMemo(() => {
+    if (ocrEngine !== VISION_OCR_ENGINE || !cachedOcr) return cachedOcr
+    return Object.fromEntries(
+      Object.entries(cachedOcr).map(([page, texts]) => [
+        page,
+        Array.isArray(texts) ? texts.map(markLegacyNormalizedOcrBlock) : texts
+      ])
+    )
+  }, [cachedOcr, ocrEngine])
   const current = useRef(snapshot)
   current.current = snapshot
   const [rangeId, setRangeId] = useState<string | null>(null)
@@ -53,6 +87,18 @@ export function ReaderSurface({
       })
     )
     update({ ...current.current, data: { ...current.current.data, ...patch } })
+  }
+  const onOcrTextsChange = (pageNumber: number, texts: IntermediateText[]) => {
+    if (!texts.length) return
+    const latest = current.current
+    update({
+      ...latest,
+      data: {
+        ...latest.data,
+        ocrTexts: { ...latest.data.ocrTexts, [pageNumber]: texts }
+      }
+    })
+    onOcrEvent?.({ kind: 'texts', pageNumber, texts })
   }
   const remove = (id: string, rectangle: boolean) => {
     const next = current.current
@@ -83,6 +129,22 @@ export function ReaderSurface({
         engineSource={source}
         isEpub={source.format === 'epub'}
         isPdf={source.format === 'pdf'}
+        ocr={ocr}
+        extraOCR={extraOCR}
+        ocrTexts={ocrTexts}
+        onOcrTextsChange={onOcrTextsChange}
+        onOcrError={(error, { pageNumber }) => {
+          if (ocrRecord(error)?.name === 'AbortError') return
+          const candidate = ocrRecord(error)?.code
+          const code = isOcrErrorCode(candidate)
+            ? candidate
+            : 'OCR_RECOGNITION_FAILED'
+          onOcrEvent?.({
+            kind: 'error',
+            pageNumber,
+            error: { code, message: OCR_ERRORS[code] }
+          })
+        }}
         data={snapshot.data}
         onDataChange={dataChange}
         useVirtualPaper={false}

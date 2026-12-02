@@ -19,6 +19,9 @@ public class ReaderPdfModule: Module {
     Function("capabilities") {
       return ["nativeLayout": true, "thumbnails": true, "textGeometry": true, "pageImage": true]
     }
+    AsyncFunction("recognizePage") { (imageBase64: String) in
+      try ReaderVisionOcr.recognize(imageBase64)
+    }.runOnQueue(ReaderVisionOcr.queue)
     View(ReaderPdfView.self) {
       Events("onPdfEvent")
       Prop("configuration") { (view: ReaderPdfView, value: [String: Double]) in view.configuration = value }

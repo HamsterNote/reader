@@ -4,8 +4,12 @@
 // openspec/changes/migrate-reader-to-expo-webview/contracts/bridge-protocol.md。
 // EPUB/PDF/Expo 三条主线 MUST 使用这里固定的字段名与枚举值。
 
+import type { OcrCapability, OcrConfig } from './ocrProtocol'
+
 /** 当前协议版本。宿主与 Web 层不一致时以 UNSUPPORTED_VERSION 拒绝。 */
 export const READER_BRIDGE_PROTOCOL_VERSION = 1
+export const READER_HOST_READY_EVENT = 'reader-host-ready'
+export const READER_HOST_HANDSHAKE_TIMEOUT_MS = 8000
 
 /**
  * 桥接消息类型。
@@ -24,6 +28,11 @@ export type BridgeMessageType =
   | 'ack'
   | 'error'
   | 'dispose'
+  | 'ocr-request'
+  | 'ocr-cancel'
+  | 'ocr-response'
+  | 'ocr-config'
+  | 'ocr-event'
 
 export type BridgeErrorCode =
   /** version 与宿主支持的协议版本不一致。 */
@@ -112,6 +121,9 @@ export type BridgeOpenPayload = {
     readonly format: 'epub' | 'pdf'
     readonly fileUrl: string
   }
+  readonly ocrProtocol?: 1
+  readonly ocr?: OcrConfig
+  readonly nativeOcr?: OcrCapability
 }
 
 const MESSAGE_TYPES: readonly BridgeMessageType[] = [
@@ -125,7 +137,12 @@ const MESSAGE_TYPES: readonly BridgeMessageType[] = [
   'progress',
   'ack',
   'error',
-  'dispose'
+  'dispose',
+  'ocr-request',
+  'ocr-cancel',
+  'ocr-response',
+  'ocr-config',
+  'ocr-event'
 ]
 
 /** 结构校验：只认完整包络；不合法返回 null，由接收方按 INVALID_MESSAGE 处理。 */

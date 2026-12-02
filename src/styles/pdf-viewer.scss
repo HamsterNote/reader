@@ -125,7 +125,7 @@
 }
 
 .hamster-reader__pdf-viewer-container[data-pdf-touch-selection][data-pdf-selection-enabled]
-  .textLayer {
+  :is(.textLayer, .hamster-reader__pdf-ocr-text-layer) {
   &,
   * {
     -webkit-user-select: none;

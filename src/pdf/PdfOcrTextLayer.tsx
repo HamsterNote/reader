@@ -1,4 +1,9 @@
 import type { IntermediateText } from '@hamster-note/types'
+import {
+  isNativeOcrPageProvider,
+  projectNormalizedOcrBlock
+} from '../bridge/ocrPage'
+import type { ReaderExtraOcr } from '../types/readerOcr'
 import { IntermediateDocumentPageContent } from '../components/IntermediateDocumentViewer/IntermediateDocumentPageContent'
 import type { PageViewport } from './pdfjsRuntime'
 
@@ -8,6 +13,7 @@ export function PdfOcrTextLayer({
   offset,
   viewport,
   scaleOneViewport,
+  extraOCR,
   debug
 }: {
   texts: readonly IntermediateText[]
@@ -15,6 +21,7 @@ export function PdfOcrTextLayer({
   offset: number
   viewport: PageViewport
   scaleOneViewport: PageViewport
+  extraOCR?: ReaderExtraOcr
   debug?: boolean
 }) {
   const project = (x: number, y: number) => {
@@ -25,8 +32,13 @@ export function PdfOcrTextLayer({
   const [xx, xy] = project(1, 0)
   const [yx, yy] = project(0, 1)
   const offsets = new Map<IntermediateText, number>()
+  const nativeOcr = isNativeOcrPageProvider(extraOCR)
   const displayed = texts.map((text) => ({
-    ...text,
+    ...projectNormalizedOcrBlock(
+      text,
+      scaleOneViewport.width,
+      scaleOneViewport.height
+    ),
     color: debug ? 'rgba(0, 0, 0, 0.5)' : 'transparent'
   }))
   for (const text of displayed) {
@@ -35,6 +47,7 @@ export function PdfOcrTextLayer({
   }
   return (
     <div
+      className={nativeOcr ? 'hamster-reader__pdf-ocr-text-layer' : undefined}
       data-testid={`pdf-ocr-page-${pageNumber}`}
       style={{
         position: 'absolute',
@@ -56,11 +69,12 @@ export function PdfOcrTextLayer({
         images={[]}
         baseImageSource={undefined}
         ocrTexts={displayed}
+        fitOcrTextBox={nativeOcr}
         setTextRef={(text) => (element) => {
           if (!element) return
           element.dataset.selectionStartOffset = String(offsets.get(text))
           element.style.pointerEvents = 'auto'
-          element.style.userSelect = 'text'
+          element.style.userSelect = nativeOcr ? '' : 'text'
           element.style.outline = debug ? '1px solid red' : ''
         }}
       />

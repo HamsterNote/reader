@@ -3,14 +3,22 @@ import type { ComponentType } from 'react'
 import type { ViewProps } from 'react-native'
 import type { PdfCommand, PdfEvent } from '../../../src/nativePdf/contracts'
 import type { nativeSelectionConfiguration } from '../../../src/nativePdf/selection'
-export const readerPdfModule = requireOptionalNativeModule<{
-  capabilities: () => {
-    nativeLayout: boolean
-    thumbnails: boolean
-    textGeometry: boolean
-    pageImage: boolean
+
+type NativeOcrModule = {
+  recognizePage?: (imageBase64: string) => Promise<readonly unknown[]>
+}
+export const readerPdfModule = requireOptionalNativeModule<
+  NativeOcrModule & {
+    capabilities: () => {
+      nativeLayout: boolean
+      thumbnails: boolean
+      textGeometry: boolean
+      pageImage: boolean
+    }
   }
-}>('ReaderPdf')
+>('ReaderPdf')
+export const readerOcrModule =
+  requireOptionalNativeModule<NativeOcrModule>('ReaderOcr')
 export type ReaderPdfViewProps = ViewProps & {
   command: PdfCommand | null
   configuration: typeof nativeSelectionConfiguration

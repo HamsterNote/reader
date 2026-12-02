@@ -6,15 +6,18 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
-  useState
+  useState,
+  type RefObject
 } from 'react'
 import {
   ActivityIndicator,
   AppState,
   Alert,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View
@@ -25,7 +28,23 @@ import {
   type WebViewProps
 } from 'react-native-webview'
 
-import { READER_BRIDGE_PROTOCOL_VERSION } from '../../../src/bridge/protocol'
+import {
+  READER_BRIDGE_PROTOCOL_VERSION,
+  READER_HOST_HANDSHAKE_TIMEOUT_MS,
+  READER_HOST_READY_EVENT
+} from '../../../src/bridge/protocol'
+import {
+  OCR_ENGINE,
+  OCR_PROTOCOL,
+  VISION_OCR_ENGINE,
+  ocrRecord,
+  type OcrConfig,
+  type OcrEngine
+} from '../../../src/bridge/ocrProtocol'
+import { ocrError } from '../../../src/bridge/ocrPage'
+import type { HostOcrOptions } from '../../../src/host/readerHostOcr'
+import type { IntermediateText } from '@hamster-note/types'
+import { readerOcrModule, readerPdfModule } from '../../modules/reader-pdf'
 import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
 import {
   decideReaderNavigation,
@@ -62,11 +81,105 @@ type ReaderWebViewProps = {
   readonly sessionId?: string
   readonly sourceToken?: string
   readonly handoff?: ReaderWebViewHandoff
+  readonly ocr?: OcrConfig
+  readonly onOcrError?: (error: unknown, detail: { pageNumber: number }) => void
+  readonly onOcrTextsChange?: (
+    pageNumber: number,
+    texts: IntermediateText[]
+  ) => void
 }
 
 type HostState = 'loading' | 'connected' | 'error'
 
-const HANDSHAKE_TIMEOUT_MS = 8000
+type WebViewOcrCallbacks = Pick<
+  ReaderWebViewProps,
+  'onOcrTextsChange' | 'onOcrError'
+> & { ocrConfig: OcrConfig }
+
+function webViewOcrEngine(format: HostDocumentRecord['format']) {
+  if (format !== 'pdf') return undefined
+  if (Platform.OS === 'android') return OCR_ENGINE
+  return Platform.OS === 'ios' ? VISION_OCR_ENGINE : undefined
+}
+
+function webViewOcrOptions(
+  engine: OcrEngine | undefined,
+  ocr: RefObject<WebViewOcrCallbacks>,
+  handoff: RefObject<ReaderWebViewHandoff | undefined>
+): HostOcrOptions | undefined {
+  if (!engine) return undefined
+  const module =
+    engine === VISION_OCR_ENGINE ? readerPdfModule : readerOcrModule
+  return {
+    engine,
+    config: ocr.current.ocrConfig,
+    recognize: module?.recognizePage?.bind(module),
+    onEvent: (event) => {
+      const writer = handoff.current
+      if (writer && !writer.canWrite(writer.identity)) return
+      const callbacks = ocr.current
+      if (event.kind === 'texts')
+        callbacks.onOcrTextsChange?.(event.pageNumber, event.texts)
+      else
+        callbacks.onOcrError?.(ocrError(event.error.code), {
+          pageNumber: event.pageNumber
+        })
+    },
+    onDiagnostic: (event) => console.info('reader-ocr', event)
+  }
+}
+
+function ReaderHostStatus({
+  hostError,
+  state,
+  statusText,
+  retry
+}: {
+  hostError: string | null
+  state: HostState
+  statusText: string
+  retry: () => void
+}) {
+  if (hostError === null && state === 'connected') return null
+  return (
+    <View style={styles.overlay} pointerEvents='box-none'>
+      <View style={styles.panel}>
+        {hostError === null && state === 'loading' ? (
+          <ActivityIndicator size='small' color='#8b5e3c' />
+        ) : null}
+        {hostError !== null ? (
+          <ScrollView style={styles.diagnostic}>
+            <Text role='alert' selectable style={styles.status}>
+              阅读宿主发生错误，请截图此信息{'\n'}
+              {hostError}
+            </Text>
+          </ScrollView>
+        ) : (
+          <Text style={styles.status}>{statusText}</Text>
+        )}
+        {hostError !== null || state === 'error' ? (
+          <>
+            <TouchableOpacity style={styles.button} onPress={retry}>
+              <Text style={styles.buttonText}>重载 WebView</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.linkButton}
+              onPress={() =>
+                Alert.alert(
+                  '浏览记录',
+                  '宿主已确认的数据不受 WebView 重载影响；未确认的修改会丢失。'
+                )
+              }
+            >
+              <Text style={styles.linkText}>数据会怎样？</Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
+      </View>
+    </View>
+  )
+}
+
 // The pinned iOS patch uses this full list to suppress WKContentView menus,
 // without installing react-native-webview's custom long-press recognizer.
 const SUPPRESSED_READER_MENU_ITEMS: WebViewProps['suppressMenuItems'] = [
@@ -96,6 +209,7 @@ function buildBootstrapScript(sessionId: string, sourceToken: string): string {
       publicationScripts: false,
       allowExternalNavigation: false
     });
+    window.dispatchEvent(new Event(${JSON.stringify(READER_HOST_READY_EVENT)}));
     true;
   `
 }
@@ -126,7 +240,10 @@ export const ReaderWebView = forwardRef<
     publicationUrl,
     sessionId: providedSessionId,
     sourceToken: providedSourceToken,
-    handoff
+    handoff,
+    ocr,
+    onOcrError,
+    onOcrTextsChange
   },
   ref
 ) {
@@ -135,6 +252,13 @@ export const ReaderWebView = forwardRef<
   const handoffRef = useRef(handoff)
   handoffRef.current = handoff
   const openedRef = useRef(false)
+  const android = Platform.OS === 'android'
+  const ocrEngine = webViewOcrEngine(record.format)
+  const [internalOcr, setInternalOcr] = useState(false)
+  const [ocrNegotiated, setOcrNegotiated] = useState(false)
+  const ocrConfig = ocr ?? internalOcr
+  const ocrProps = useRef({ ocrConfig, onOcrTextsChange, onOcrError })
+  ocrProps.current = { ocrConfig, onOcrTextsChange, onOcrError }
   const [generation, setGeneration] = useState(0)
   const [state, setState] = useState<HostState>('loading')
   const [statusText, setStatusText] = useState('正在加载阅读资源…')
@@ -145,6 +269,7 @@ export const ReaderWebView = forwardRef<
   const generatedSourceToken = useMemo(() => randomUUID(), [])
   const sessionId = providedSessionId ?? generatedSessionId
   const sourceToken = providedSourceToken ?? generatedSourceToken
+  const bootstrap = buildBootstrapScript(sessionId, sourceToken)
 
   // 关闭握手入口：UI 先 await close()，成功后才允许卸载 WebView。
   useImperativeHandle(
@@ -200,6 +325,7 @@ export const ReaderWebView = forwardRef<
         fileUrl: publicationUrl
       },
       confirmedSnapshot: record.snapshot,
+      ocr: webViewOcrOptions(ocrEngine, ocrProps, handoffRef),
       persist: (snapshot, previous) => {
         const fence = () => {
           const current = handoffRef.current
@@ -210,6 +336,10 @@ export const ReaderWebView = forwardRef<
           : store.saveSnapshot(record.fileId, snapshot, fence)
       },
       sendToWeb: (message) => {
+        if (ocrEngine && message.type === 'open')
+          setOcrNegotiated(
+            ocrRecord(message.payload)?.ocrProtocol === OCR_PROTOCOL
+          )
         webRef.current?.postMessage(JSON.stringify(message))
       }
     })
@@ -218,7 +348,11 @@ export const ReaderWebView = forwardRef<
       session.dispose()
       sessionRef.current = null
     }
-  }, [record, sessionId, sourceToken, store, publicationUrl])
+  }, [record, sessionId, sourceToken, store, publicationUrl, ocrEngine])
+
+  useEffect(() => {
+    sessionRef.current?.configureOcr(ocrConfig)
+  }, [ocrConfig])
 
   // WebView 每次（重）加载都只重置握手状态与超时；会话保持不变。
   useEffect(() => {
@@ -229,7 +363,7 @@ export const ReaderWebView = forwardRef<
       if (openedRef.current) return
       setState('error')
       setStatusText('WebView 未完成握手（8 秒超时）')
-    }, HANDSHAKE_TIMEOUT_MS)
+    }, READER_HOST_HANDSHAKE_TIMEOUT_MS)
     return () => {
       clearTimeout(timer)
     }
@@ -255,9 +389,10 @@ export const ReaderWebView = forwardRef<
       } catch {
         ready = false
       }
-      const pending = sessionRef.current?.handleRawMessage(raw)
-      if (!pending) return
-      const outcome = await pending
+      const session = sessionRef.current
+      if (!session) return
+      const outcome = await session.handleRawMessage(raw)
+      if (session !== sessionRef.current || outcome.background) return
       if (outcome.accepted) {
         openedRef.current = true
         setState('connected')
@@ -292,6 +427,8 @@ export const ReaderWebView = forwardRef<
   )
 
   const retry = (): void => {
+    sessionRef.current?.resetOcr()
+    setOcrNegotiated(false)
     setHostError(null)
     setGeneration((current) => current + 1)
     setState('loading')
@@ -299,6 +436,7 @@ export const ReaderWebView = forwardRef<
   }
 
   const reportHostError = (eventType: string, description: string): void => {
+    sessionRef.current?.resetOcr()
     const diagnostic = `${eventType}: ${description}`
     console.error('Reader WebView host error', diagnostic)
     setHostError(diagnostic)
@@ -320,15 +458,29 @@ export const ReaderWebView = forwardRef<
         </View>
       ) : (
         <>
+          {ocrNegotiated &&
+          state === 'connected' &&
+          hostError === null &&
+          ocr === undefined ? (
+            <View style={styles.ocrControl}>
+              <Text>OCR</Text>
+              <Switch
+                accessibilityLabel='OCR'
+                value={internalOcr}
+                onValueChange={setInternalOcr}
+              />
+            </View>
+          ) : null}
           <WebView
             ref={webRef}
             key={`${record.fileId}-${generation}`}
             source={{ uri: entryUrl }}
             originWhitelist={['*']}
-            injectedJavaScriptBeforeContentLoaded={buildBootstrapScript(
-              sessionId,
-              sourceToken
-            )}
+            // Android's onPageStarted evaluation can miss the new document.
+            injectedJavaScriptBeforeContentLoaded={
+              android ? undefined : bootstrap
+            }
+            injectedJavaScript={android ? bootstrap : undefined}
             javaScriptEnabled
             domStorageEnabled
             allowFileAccess
@@ -370,43 +522,12 @@ export const ReaderWebView = forwardRef<
             }}
             style={styles.webview}
           />
-          {hostError !== null || state !== 'connected' ? (
-            <View style={styles.overlay} pointerEvents='box-none'>
-              <View style={styles.panel}>
-                {hostError === null && state === 'loading' ? (
-                  <ActivityIndicator size='small' color='#8b5e3c' />
-                ) : null}
-                {hostError !== null ? (
-                  <ScrollView style={styles.diagnostic}>
-                    <Text role='alert' selectable style={styles.status}>
-                      阅读宿主发生错误，请截图此信息{'\n'}
-                      {hostError}
-                    </Text>
-                  </ScrollView>
-                ) : (
-                  <Text style={styles.status}>{statusText}</Text>
-                )}
-                {hostError !== null || state === 'error' ? (
-                  <>
-                    <TouchableOpacity style={styles.button} onPress={retry}>
-                      <Text style={styles.buttonText}>重载 WebView</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.linkButton}
-                      onPress={() =>
-                        Alert.alert(
-                          '浏览记录',
-                          '宿主已确认的数据不受 WebView 重载影响；未确认的修改会丢失。'
-                        )
-                      }
-                    >
-                      <Text style={styles.linkText}>数据会怎样？</Text>
-                    </TouchableOpacity>
-                  </>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
+          <ReaderHostStatus
+            hostError={hostError}
+            state={state}
+            statusText={statusText}
+            retry={retry}
+          />
         </>
       )}
     </View>
@@ -416,6 +537,12 @@ export const ReaderWebView = forwardRef<
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f5f3ee' },
   webview: { flex: 1, backgroundColor: 'transparent' },
+  ocrControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 12
+  },
   overlay: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',

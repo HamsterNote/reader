@@ -50,6 +50,7 @@ export type IntermediateDocumentPageContentProps = {
   useFlowLayout: boolean
   /** OCR 识别产生的文本 span（id 已带 ocr- 前缀） */
   ocrTexts: IntermediateText[]
+  fitOcrTextBox?: boolean
   /** 基础底图 URL（来自 thumbnail / image / getThumbnail() 的 duck typing 解析） */
   baseImageSource: string | undefined
   /** getContent() 返回的 IntermediateImage 内容项 */
@@ -82,7 +83,8 @@ const renderTextSpan = (
   pageNumber: number,
   setTextRef: IntermediateDocumentSetTextRef,
   isOcr = false,
-  fontScale?: ReaderFontScale
+  fontScale?: ReaderFontScale,
+  fitScaledTextBox = false
 ) => {
   const text = textData as RenderableIntermediateText
   const bbox = getTextBbox(text)
@@ -90,7 +92,8 @@ const renderTextSpan = (
     text,
     bbox,
     true,
-    fontScale
+    fontScale,
+    fitScaledTextBox
   )
 
   return (
@@ -134,6 +137,7 @@ function IntermediateDocumentPageContentComponent({
   paragraphs,
   useFlowLayout,
   ocrTexts,
+  fitOcrTextBox,
   baseImageSource,
   images,
   orderedContent,
@@ -201,7 +205,14 @@ function IntermediateDocumentPageContentComponent({
 
       {/* OCR 文本 span（id 已带 ocr- 前缀，复用同一渲染逻辑） */}
       {renderableOcrTexts.map((text) =>
-        renderTextSpan(text, pageNumber, setTextRef, true, fontScale)
+        renderTextSpan(
+          text,
+          pageNumber,
+          setTextRef,
+          true,
+          fontScale,
+          fitOcrTextBox
+        )
       )}
     </>
   )

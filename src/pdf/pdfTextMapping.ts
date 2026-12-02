@@ -108,7 +108,12 @@ export function enhanceTextLayer(
   textLayerDiv: HTMLElement,
   page: CanonicalPageText
 ): boolean {
-  const spans = Array.from(textLayerDiv.querySelectorAll<HTMLElement>('span'))
+  // The native OCR layer already maps its spans against combined page text.
+  const spans = Array.from(
+    textLayerDiv.querySelectorAll<HTMLElement>(
+      'span:not(.hamster-reader__pdf-ocr-text-layer span)'
+    )
+  )
   // DOM regrouping can turn an enhanced leaf into a wrapper. Remove stale
   // mappings before matching so endpoints always resolve to current leaves.
   for (const element of [textLayerDiv, ...spans]) {

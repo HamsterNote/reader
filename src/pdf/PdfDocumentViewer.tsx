@@ -2611,6 +2611,7 @@ export const PdfDocumentViewer = forwardRef<
               }
               viewport={geometry.viewport}
               scaleOneViewport={geometry.scaleOneViewport}
+              extraOCR={props.extraOCR}
               debug={props.ocrDebug}
             />
           )}
@@ -2690,6 +2691,7 @@ export const PdfDocumentViewer = forwardRef<
     onEdgeCropApply,
     onEdgeCropHidePage,
     ocrTexts,
+    props.extraOCR,
     props.ocrDebug,
     pageRange
   ])

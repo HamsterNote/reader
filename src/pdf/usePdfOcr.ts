@@ -7,6 +7,7 @@ import {
   prefixOcrTextIds
 } from '../components/IntermediateDocumentViewer/ocrContent'
 import type { PDFDocumentProxy } from './pdfjsRuntime'
+import { projectNativeOcrText } from '../bridge/ocrPage'
 
 export type PdfOcrOptions = Pick<
   IntermediateDocumentViewerProps,
@@ -102,7 +103,10 @@ export function usePdfOcr(
         if (cancelled) return
         const content = await fetchOcrContent(image, extraOCR)
         if (cancelled) return
-        const texts = prefixOcrTextIds(content.filter(isIntermediateText), page)
+        const texts = prefixOcrTextIds(
+          content.filter(isIntermediateText).map(projectNativeOcrText),
+          page
+        )
         setResults((current) => ({
           document,
           texts: new Map(
