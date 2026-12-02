@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 const bannedPrefixes = ['demo/', 'demo-dist/', 'src/', 'test/', '.github/']
@@ -98,6 +98,20 @@ function uniqueSorted(values) {
 
 try {
   const packedFiles = getPackedFiles()
+  const packageJson = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+  )
+  const lanExport = packageJson.exports['./lan']
+  for (const target of [lanExport?.import, lanExport?.types]) {
+    if (
+      typeof target !== 'string' ||
+      !packedFiles.includes(normalizePath(target))
+    ) {
+      throw new Error(
+        `LAN export target is missing from the package: ${target}`
+      )
+    }
+  }
   const bannedFiles = uniqueSorted(
     packedFiles.filter((filePath) =>
       bannedPrefixes.some((prefix) => filePath.startsWith(prefix))

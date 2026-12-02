@@ -797,3 +797,19 @@ PDF Layout handles can cross and exchange endpoint roles. Holding a handle near 
 ### 文件工具栏与同容器切换（3.0.0）
 
 可选的文件菜单、内置目录、分栏布局和安全切换 API 见 [文件会话接入文档](docs/file-workspace.md)。painting peer 范围为 `^0.8.4 || ^0.9.0`（0.8.4 与 0.9.0 的公开 API 相同，宿主可按自身接线选择）；正式包接入与发布顺序见文档。
+## 局域网只读阅读
+
+`@hamster-note/reader/lan` 提供可在无 DOM 的宿主中使用的 HTTP 请求处理器。宿主创建一个服务会话时实例化一次，并将 HTTP 方法、原始请求路径（含查询参数）及请求头传给处理器，再把返回的状态码、响应头和字符串正文写回。HTTP 监听、启停、密码管理和当前存储权限由宿主负责。
+
+```ts
+import { createLanReaderHandler, type LanReaderSource } from '@hamster-note/reader/lan'
+
+export function startLanSession(
+  password: string,
+  getSource: () => Promise<LanReaderSource>
+) {
+  return createLanReaderHandler({ password, getSource })
+}
+```
+
+使用非空会话密码并传入真实的 `Host` 请求头。处理器接受私网 IPv4 和回环地址，有 `Origin` 时要求它与监听的 HTTP 来源一致。宿主在每次授权请求中返回绑定当前存储的 `LanReaderSource`，为文件提供不含路径的唯一 ID。解析采用惰性 `readBytes`，宿主可提供带存储和字节版本的 `cacheKey` 来复用会话内的解析。阅读位置使用页内 UTF-16 偏移，笔记与搜索高亮只需返回可展示的标题和文本。在缺少完整文本解码 API 的宿主中，按 parser 的运行要求先初始化对应 polyfill。

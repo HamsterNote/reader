@@ -1,6 +1,6 @@
 {
   "name": "@hamster-note/reader",
-  "version": "3.1.1-ham439.3",
+  "version": "4.1.1-ham439.3",
   "description": "",
   "type": "module",
   "main": "dist/index.js",
@@ -12,7 +12,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./style.css": "./dist/style.css"
+    "./style.css": "./dist/style.css",
+    "./lan": {
+      "types": "./dist/lan/index.d.ts",
+      "import": "./dist/lan.js",
+      "default": "./dist/lan.js"
+    }
   },
   "files": [
     "dist"
@@ -75,7 +80,7 @@
     ]
   },
   "dependencies": {
-    "@hamster-note/components": "file:vendor/hamster-note-components-0.4.0-beta.0.tgz",
+    "@hamster-note/components": "0.4.0-beta.0",
     "@hamster-note/docx-parser": "^0.1.0",
     "@hamster-note/epub-parser": "0.3.0-beta.2",
     "@hamster-note/image-parser": "^0.3.0",
