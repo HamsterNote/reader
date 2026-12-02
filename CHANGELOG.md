@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PDF Layout
+
+- 首次打开 PDF 使用 100% 与适配宽度倍率中的较小者。稳定倍率随该文件的阅读进度保存，重开或切回时恢复。
+
 ### Breaking Changes
 
 - Reader 3.0.0 将 painting 改为必选 peer，范围 `^0.8.4 || ^0.9.0`；宿主需显式安装其一。0.9.0 相对 0.8.4 仅版本字段不同，公开 API 一致。

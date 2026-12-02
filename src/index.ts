@@ -115,6 +115,8 @@ export type {
   ReaderEdgeCrop,
   ReaderPageEdgeCrop,
   ReaderPagePositionBookmark,
+  ReaderLayoutReadingProgress,
+  ReaderPdfLayoutZoom,
   ReaderTextAnchor,
   ReaderTextReadingProgress,
   ReaderVirtualPaperState

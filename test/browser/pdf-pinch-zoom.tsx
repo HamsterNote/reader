@@ -253,11 +253,18 @@ const counters = {
 
 function Harness() {
   renderGeneration += 1
+  const query = new URLSearchParams(location.search)
+  const persistence = query.has('persistence')
+  const singleWidth = persistence ? Number(query.get('width') ?? 640) : 380
+  const readSaved = (name: DocName): ReaderData =>
+    persistence
+      ? JSON.parse(sessionStorage.getItem(`pdf-progress:${name}`) ?? '{}')
+      : {}
   const [doc, setDoc] = useState<DocName>('primary')
   const [key, setKey] = useState(0)
   const [mode, setMode] = useState<'single' | 'dual'>('single')
   const [tool, setTool] = useState<ReaderPageTool>('text-selection')
-  const [data, setData] = useState<ReaderData>({})
+  const [data, setData] = useState<ReaderData>(() => readSaved('primary'))
   const [scale, setScale] = useState<number | undefined>(undefined)
   const [revision, setRevision] = useState<number>()
   const hostClaim = useRef<(() => void) | null>(null)
@@ -275,11 +282,17 @@ function Harness() {
 
   control.setDoc = (value) => {
     setDoc(value)
+    if (persistence) setData(readSaved(value))
     setKey((current) => current + 1)
   }
   // 同实例换源：不换 key，验证旧手势在新文档上的清理。
-  control.swapSameInstance = (value) => setDoc(value)
+  control.swapSameInstance = (value) => {
+    setDoc(value)
+    if (persistence) setData(readSaved(value))
+  }
   control.reset = () => setKey((current) => current + 1)
+  control.setLayoutProgress = (layoutReadingProgress) =>
+    setData((current) => ({ ...current, layoutReadingProgress }))
   control.setMode = (value) => {
     setMode(value)
     setKey((current) => current + 1)
@@ -348,7 +361,7 @@ function Harness() {
     })
   }
 
-  if (new URLSearchParams(location.search).has('viewer')) {
+  if (query.has('viewer')) {
     return (
       <div
         className='hamster-reader'
@@ -399,7 +412,26 @@ function Harness() {
               next.layoutReadingProgress !== data.layoutReadingProgress
             )
               layoutProgressSaves++
-            setData(next)
+            if (persistence) {
+              sessionStorage.setItem(
+                `pdf-progress:${doc}`,
+                JSON.stringify(next)
+              )
+              setData(next)
+            } else {
+              // Existing gesture cases use independent zoom baselines after remount.
+              const layoutReadingProgress = next.layoutReadingProgress
+              const progress =
+                layoutReadingProgress &&
+                'verticalPercentage' in layoutReadingProgress
+                  ? {
+                      pageNumber: layoutReadingProgress.pageNumber,
+                      verticalPercentage:
+                        layoutReadingProgress.verticalPercentage
+                    }
+                  : layoutReadingProgress
+              setData({ ...next, layoutReadingProgress: progress })
+            }
           }}
           onCreateRect={() => {
             counters.rects += 1
@@ -433,7 +465,7 @@ function Harness() {
     <div style={{ position: 'relative' }}>
       <div style={{ display: 'flex' }}>
         {mode === 'single' ? (
-          reader(0, 380)
+          reader(0, singleWidth)
         ) : (
           <>
             {reader(0, 190)}
@@ -467,6 +499,7 @@ declare global {
       layoutProgressSaves: () => number
       counts: () => typeof counters
       setDoc: (doc: DocName) => void
+      setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
       setScale: (scale: number | null, explicit?: boolean) => void
       echoScale: () => void
       scaleEchoes: () => number[]
@@ -477,6 +510,7 @@ declare global {
 
 const control: {
   setDoc: (value: DocName) => void
+  setLayoutProgress: (progress: ReaderData['layoutReadingProgress']) => void
   swapSameInstance: (value: DocName) => void
   reset: () => void
   setMode: (value: 'single' | 'dual') => void
@@ -492,6 +526,7 @@ const control: {
   echoScale: () => void
 } = {
   setDoc: () => undefined,
+  setLayoutProgress: () => undefined,
   swapSameInstance: () => undefined,
   reset: () => undefined,
   setMode: () => undefined,
@@ -529,6 +564,7 @@ window.pdfPinchHarness = {
   layoutProgressSaves: () => layoutProgressSaves,
   counts: () => ({ ...counters }),
   setDoc: (doc) => control.setDoc(doc),
+  setLayoutProgress: (progress) => control.setLayoutProgress(progress),
   setScale: (value, explicit) => control.setScale(value, explicit),
   echoScale: () => control.echoScale(),
   scaleEchoes: () => [...echoLog],

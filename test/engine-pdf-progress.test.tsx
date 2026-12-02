@@ -13,7 +13,10 @@ import type {
   PdfDocumentViewerRef
 } from '../src/pdf/PdfDocumentViewer'
 import type { PageBrowser } from '../src/components/IntermediateDocumentViewer/PageBrowser'
-import type { ReaderBookmark } from '../src/types/readerData'
+import type {
+  ReaderBookmark,
+  ReaderLayoutReadingProgress
+} from '../src/types/readerData'
 
 const state = vi.hoisted(() => ({
   pdf: null as PdfDocumentViewerProps | null,
@@ -57,7 +60,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 let textReady: boolean
-let position: ReaderBookmark
+let position: ReaderLayoutReadingProgress
 let pending: ReturnType<typeof deferred>[]
 beforeEach(() => {
   textReady = false
@@ -382,6 +385,37 @@ it('does not publish restored or fallback geometry before a real interaction, in
   fireEvent.wheel(view.container.querySelector('[data-engine="pdf"]')!)
   act(() => ref.current!.captureAndPublish!())
   expect(onProgress).toHaveBeenLastCalledWith(position)
+})
+
+it('restores a late zoom at the same anchor and ignores its controlled save echo', async () => {
+  const onProgress = vi.fn()
+  const props = {
+    engineSource: source,
+    onLayoutReadingProgressChange: onProgress
+  }
+  const view = render(<EngineDocumentViewer {...props} />)
+  await act(async () => {
+    await state.pdf!.onPagesLoaded!(3)
+  })
+  textReady = true
+  const anchor = { pageNumber: 2, verticalPercentage: 40 }
+  position = { ...anchor, pdfZoom: { scale: 0.8, baseline: 0.8 } }
+  fireEvent.wheel(view.container.querySelector('[data-engine="pdf"]')!)
+  act(() => state.pdf!.onReadingPositionChange!({ status: 'ready', position }))
+  const late = { ...anchor, pdfZoom: { scale: 1.2, baseline: 0.8 } }
+  view.rerender(
+    <EngineDocumentViewer {...props} layoutReadingProgress={late} />
+  )
+  expect(state.api!.scrollToAnchor).toHaveBeenCalledExactlyOnceWith(late, {
+    preserveOnFailure: true,
+    pdfZoom: late.pdfZoom
+  })
+  await act(async () => pending[0]!.resolve())
+  expect(onProgress).toHaveBeenLastCalledWith(late)
+  view.rerender(
+    <EngineDocumentViewer {...props} layoutReadingProgress={{ ...late }} />
+  )
+  expect(state.api!.scrollToAnchor).toHaveBeenCalledTimes(1)
 })
 
 it('does not replay a previously acknowledged progress object during crop reflow', async () => {

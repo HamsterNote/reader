@@ -23,7 +23,7 @@ type DefaultBottomBarMenusProps = {
   readonly boundary: RefObject<HTMLDivElement | null>
   readonly fontScale: ReaderFontScale | undefined
   readonly selectedTool: ReaderPageTool
-  readonly layoutZoom: ReaderLayoutZoom | undefined
+  readonly layoutZoom: number | 'fit-width' | undefined
   readonly theme: ReturnType<typeof usePrefersColorScheme>
   readonly menus: ReturnType<typeof useBottomBarMenus>
   readonly onFontScaleChange: (scale: ReaderFontScale) => void

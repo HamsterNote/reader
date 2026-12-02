@@ -972,7 +972,8 @@ describe('PdfDocumentViewer 接线', () => {
         // The mock's first page starts at scrollTop=0 and is boundary-clamped.
         position: {
           pageNumber,
-          verticalPercentage: pageNumber === 1 ? (44 / 300) * 100 : 0
+          verticalPercentage: pageNumber === 1 ? (44 / 300) * 100 : 0,
+          pdfZoom: { scale: 1, baseline: 1 }
         }
       })
     }
@@ -1010,7 +1011,11 @@ describe('PdfDocumentViewer 接线', () => {
       act(() => ref.current!.scrollToPage(2))
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 2, verticalPercentage: 0 }
+        position: {
+          pageNumber: 2,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
       // PDF.js may shift already-aligned page boxes after rendering.
       const rect = page.getBoundingClientRect.bind(page)
@@ -1026,7 +1031,11 @@ describe('PdfDocumentViewer 接线', () => {
       expect(page.getBoundingClientRect().top).toBe(44)
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 2, verticalPercentage: 0 }
+        position: {
+          pageNumber: 2,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
     } finally {
       vi.useRealTimers()
@@ -1062,7 +1071,11 @@ describe('PdfDocumentViewer 接线', () => {
       ).toBe(false)
       expect(onReadingPositionChange).toHaveBeenLastCalledWith({
         status: 'ready',
-        position: { pageNumber: 1, verticalPercentage: 0 }
+        position: {
+          pageNumber: 1,
+          verticalPercentage: 0,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
     } finally {
       vi.useRealTimers()
@@ -1394,7 +1407,11 @@ describe('PdfDocumentViewer 接线', () => {
       new DOMRect(0, 100, 400, 300)
     expect(ref.current!.captureReadingPosition()).toEqual({
       status: 'ready',
-      position: { pageNumber: 2, verticalPercentage: 0 }
+      position: {
+        pageNumber: 2,
+        verticalPercentage: 0,
+        pdfZoom: { scale: 1, baseline: 1 }
+      }
     })
     view.rerender(
       <PdfDocumentViewer
@@ -1407,6 +1424,96 @@ describe('PdfDocumentViewer 接线', () => {
     await act(async () => {})
     expect(ref.current!.captureReadingPosition()).toEqual({ status: 'pending' })
   })
+
+  it('restores the anchor while an explicit scale takes precedence over persisted zoom', async () => {
+    const ref = createRef<PdfDocumentViewerRef>()
+    const source = { data: readFixture('pdf/two-column.pdf') }
+    const view = renderViewer({ source }, ref)
+    await act(async () => {})
+    await act(async () => {
+      view.rerender(
+        <PdfDocumentViewer
+          source={source}
+          scale={1.5}
+          scaleRevision={1}
+          ref={ref}
+        />
+      )
+    })
+    await act(async () => {
+      await ref.current!.scrollToAnchor(
+        { pageNumber: 2, verticalPercentage: 40 },
+        { pdfZoom: { scale: 1.2, baseline: 0.8 } }
+      )
+    })
+    expect(ref.current!.captureReadingPosition()).toEqual({
+      status: 'ready',
+      position: {
+        pageNumber: 2,
+        verticalPercentage: 40,
+        pdfZoom: { scale: 1.5, baseline: 1.5 }
+      }
+    })
+  })
+
+  it.each([false, true])(
+    'rejects an invalid late text anchor with newer explicit scale=%s',
+    async (hasNewScale) => {
+      const ref = createRef<PdfDocumentViewerRef>()
+      const source = { data: readFixture('pdf/two-column.pdf') }
+      const view = renderViewer({ source }, ref)
+      await act(async () => {})
+      const viewer = latestViewer()
+      const container = viewer.container
+      const target = viewer.getPageView(0)!.div
+      target.getBoundingClientRect = () =>
+        new DOMRect(0, -container.scrollTop, 400 * viewer.currentScale, 300)
+      container.scrollTop = 80
+      container.scrollLeft = 20
+      const before = ref.current!.captureReadingPosition()
+      const request = ref
+        .current!.scrollToAnchor(
+          {
+            pageNumber: 1,
+            textId: 'missing',
+            text: 'missing',
+            offset: 100000
+          },
+          { preserveOnFailure: true, pdfZoom: { scale: 1.2, baseline: 0.6 } }
+        )
+        .catch((error: unknown) => error)
+      expect(target.getBoundingClientRect().width).toBe(480)
+      if (hasNewScale) {
+        view.rerender(
+          <PdfDocumentViewer
+            source={source}
+            scale={1.5}
+            scaleRevision={1}
+            ref={ref}
+          />
+        )
+      }
+      emitTextLayer(1, ['Left column line one', 'Left column line two'])
+      await act(async () => {})
+      expect(await request).toMatchObject({
+        message: '文字位置无法定位，原数据已保留'
+      })
+      expect(target.getBoundingClientRect().width).toBe(hasNewScale ? 600 : 400)
+      if (hasNewScale) {
+        expect(ref.current!.captureReadingPosition()).toMatchObject({
+          status: 'ready',
+          position: { pdfZoom: { scale: 1.5, baseline: 1.5 } }
+        })
+      } else {
+        expect(ref.current!.captureReadingPosition()).toEqual(before)
+        expect(container.scrollTop).toBe(80)
+        expect(container.scrollLeft).toBe(20)
+        vi.spyOn(container, 'clientWidth', 'get').mockReturnValue(320)
+        act(() => resizeObserverMock.trigger(container))
+        expect(Reflect.get(viewer, 'currentScaleValue')).toBe('0.8')
+      }
+    }
+  )
 
   it('keeps geometry usable when current text extraction fails, but refuses a no-text handoff', async () => {
     const ref = createRef<PdfDocumentViewerRef>()
@@ -1447,7 +1554,11 @@ describe('PdfDocumentViewer 接线', () => {
       container.scrollTop = percentage * 10 - 80
       expect(ref.current!.captureReadingPosition()).toEqual({
         status: 'ready',
-        position: { pageNumber: 1, verticalPercentage: percentage }
+        position: {
+          pageNumber: 1,
+          verticalPercentage: percentage,
+          pdfZoom: { scale: 1, baseline: 1 }
+        }
       })
       expect(ref.current!.captureModeSwitchPosition!()).toEqual({
         status: 'pending'
@@ -1457,7 +1568,11 @@ describe('PdfDocumentViewer 接线', () => {
     await act(async () => {})
     expect(ref.current!.captureReadingPosition()).toEqual({
       status: 'ready',
-      position: { pageNumber: 1, verticalPercentage: 65 }
+      position: {
+        pageNumber: 1,
+        verticalPercentage: 65,
+        pdfZoom: { scale: 1, baseline: 1 }
+      }
     })
     container.getBoundingClientRect = () => new DOMRect(0, 0, 0, 300)
     expect(ref.current!.captureReadingPosition()).toEqual({ status: 'pending' })

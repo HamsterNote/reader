@@ -342,7 +342,8 @@ try {
     const midRebound = await metrics()
     assert(midRebound.transform !== '', 'C3 rebound still animating at 100ms')
     const reboundMs = await page.evaluate(() => window.reboundDuration)
-    assert(reboundMs <= 250, `C3 rebound took ${reboundMs}ms`)
+    // The mutation observer sees the first rendered frame after the deadline.
+    assert(reboundMs <= 250 + 1000 / 60, `C3 rebound took ${reboundMs}ms`)
     const rebound = await metrics()
     assert.equal(rebound.transform, '', 'C3 rebound clears transform by 400ms')
     near(
@@ -1403,6 +1404,245 @@ try {
       selected,
       thirdFingerScale: start.scale,
       recoveredScale: (await metrics()).scale
+    })
+  }
+
+  // The fixture is 600 PDF points, or 800 CSS px at PDF.js scale 1.
+  {
+    await page.setViewportSize({ width: 1000, height: 720 })
+    const waitForPages = (count, width, pageIndex = 0) =>
+      page.waitForFunction(
+        ({ count, width, pageIndex }) => {
+          const pages = document.querySelectorAll('.pdfViewer .page')
+          return (
+            pages.length === count &&
+            Math.abs(pages[pageIndex].getBoundingClientRect().width - width) <=
+              1
+          )
+        },
+        { count, width, pageIndex }
+      )
+    const wide = await hardReset(3, '?persistence&width=960')
+    near(wide.pages[0].width, 800, 1, '120% fit starts at 100%')
+    const initial = await hardReset(3, '?persistence&width=640')
+    near(initial.pages[0].width, 640, 1, '80% fit starts at 80%')
+    await pinchTo(initial.anchor, 80, 120)
+    const zoomed = await metrics()
+    near(zoomed.pages[0].width, 960, 1, 'pinch applies 120% absolute zoom')
+    const saved = await page
+      .waitForFunction(() => {
+        const progress = JSON.parse(
+          sessionStorage.getItem('pdf-progress:primary') ?? '{}'
+        ).layoutReadingProgress
+        return progress?.pdfZoom?.scale > 1 ? progress : undefined
+      })
+      .then((handle) => handle.jsonValue())
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('secondary')
+    )
+    await waitForPages(2, 640)
+    near(
+      (await metrics()).pages[0].width,
+      640,
+      1,
+      'another PDF gets its own initial zoom'
+    )
+    await page.evaluate(() =>
+      window.pdfPinchHarness.swapSameInstance('primary')
+    )
+    await waitForPages(3, zoomed.pages[1].width, 1)
+    near(
+      (await metrics()).pages[1].width,
+      zoomed.pages[1].width,
+      1,
+      'switching back restores zoom'
+    )
+    await page.reload()
+    await waitForPages(3, zoomed.pages[1].width, 1)
+    near(
+      (await metrics()).pages[1].width,
+      zoomed.pages[1].width,
+      1,
+      'reload restores zoom'
+    )
+    await page.waitForFunction(
+      (scrollTop) =>
+        Math.abs(window.pdfPinchHarness.metrics().scrollTop - scrollTop) <= 2,
+      zoomed.scrollTop
+    )
+    report.cases.push({
+      case: 'HAM-439 saved zoom',
+      widePageWidth: wide.pages[0].width,
+      initialPageWidth: initial.pages[0].width,
+      reopenedPageWidth: (await metrics()).pages[1].width,
+      saved
+    })
+
+    await page.evaluate(() => sessionStorage.removeItem('pdf-progress:primary'))
+    const withoutProgress = await hardReset(3, '?persistence&width=640')
+    near(
+      withoutProgress.pages[0].width,
+      640,
+      1,
+      'initial width before late progress'
+    )
+    await page.evaluate(() =>
+      window.pdfPinchHarness.setLayoutProgress({
+        pageNumber: 2,
+        verticalPercentage: 40,
+        pdfZoom: { scale: 1.2, baseline: 0.8 }
+      })
+    )
+    const restored = await page
+      .waitForFunction(() => {
+        const container = document.querySelector(
+          '.hamster-reader__pdf-viewer-container'
+        )
+        const target = container?.querySelector(
+          '.pdfViewer .page[data-page-number="2"]'
+        )
+        if (!target) return undefined
+        const box = target.getBoundingClientRect()
+        const top = container.getBoundingClientRect().top + container.clientTop
+        const verticalPercentage = (100 * (top - box.top)) / box.height
+        return Math.abs(box.width - 960) <= 1 &&
+          Math.abs(verticalPercentage - 40) < 0.15
+          ? { width: box.width, verticalPercentage }
+          : undefined
+      })
+      .then((handle) => handle.jsonValue())
+    report.cases.push({
+      case: 'HAM-439 late progress',
+      restored
+    })
+
+    await page.evaluate(() => sessionStorage.removeItem('pdf-progress:primary'))
+    const beforeFailure = await hardReset(3, '?persistence&width=640')
+    const invalidProgress = {
+      pageNumber: 2,
+      textId: 'missing',
+      text: 'missing',
+      offset: 100000,
+      pdfZoom: { scale: 1.2, baseline: 0.6 }
+    }
+    await page.evaluate(
+      (progress) => window.pdfPinchHarness.setLayoutProgress(progress),
+      invalidProgress
+    )
+    await page
+      .getByRole('alert')
+      .getByText('文字位置无法定位，原数据已保留')
+      .waitFor()
+    const afterFailure = await metrics()
+    near(
+      afterFailure.pages[1].width,
+      beforeFailure.pages[1].width,
+      1,
+      'failed restore rolls back page width'
+    )
+    near(
+      afterFailure.scrollTop,
+      beforeFailure.scrollTop,
+      1,
+      'failed restore rolls back vertical scroll'
+    )
+    near(
+      afterFailure.scrollLeft,
+      beforeFailure.scrollLeft,
+      1,
+      'failed restore rolls back horizontal scroll'
+    )
+    await pinchTo({ x: 320, y: 300 }, 80, 320)
+    const clampedWidth = (await metrics()).pages[1].width
+    near(
+      clampedWidth,
+      1920,
+      2,
+      'failed restore preserves the original gesture baseline'
+    )
+    report.cases.push({
+      case: 'HAM-439 invalid late text anchor',
+      beforeWidth: beforeFailure.pages[1].width,
+      restoredWidth: afterFailure.pages[1].width,
+      restoredScrollTop: afterFailure.scrollTop,
+      clampedWidth
+    })
+
+    await page.addInitScript(() =>
+      sessionStorage.removeItem('pdf-progress:primary')
+    )
+    const stable = await hardReset(3, '?persistence&width=640')
+    near(stable.pages[1].width, 640, 1, 'stable width before active wheel')
+    const during = await page.evaluate(async (progress) => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const bounds = container.getBoundingClientRect()
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -100,
+          clientX: bounds.left + 360,
+          clientY: bounds.top + 380
+        })
+      )
+      // Read after the zoom frame and send progress before wheel idle.
+      await new Promise(requestAnimationFrame)
+      const active = container.hasAttribute('data-pdf-zooming')
+      const { scrollTop, scrollLeft, pages } = window.pdfPinchHarness.metrics()
+      window.pdfPinchHarness.setLayoutProgress(progress)
+      return { active, width: pages[1].width, scrollTop, scrollLeft }
+    }, invalidProgress)
+    assert(during.active, 'wheel gesture is active before late progress')
+    assert(during.width > stable.pages[1].width, 'wheel changes page width')
+    assert.notEqual(
+      during.scrollTop,
+      stable.scrollTop,
+      'wheel changes vertical scroll'
+    )
+    assert.notEqual(
+      during.scrollLeft,
+      stable.scrollLeft,
+      'wheel changes horizontal scroll'
+    )
+    await page
+      .getByRole('alert')
+      .getByText('文字位置无法定位，原数据已保留')
+      .waitFor()
+    const rolledBack = await metrics()
+    near(
+      rolledBack.pages[1].width,
+      stable.pages[1].width,
+      1,
+      'failed restore rolls back active wheel page width'
+    )
+    near(
+      rolledBack.scrollTop,
+      stable.scrollTop,
+      1,
+      'failed restore rolls back active wheel vertical scroll'
+    )
+    near(
+      rolledBack.scrollLeft,
+      stable.scrollLeft,
+      1,
+      'failed restore rolls back active wheel horizontal scroll'
+    )
+    report.cases.push({
+      case: 'HAM-439 invalid late text anchor during wheel zoom',
+      stable: {
+        width: stable.pages[1].width,
+        scrollTop: stable.scrollTop,
+        scrollLeft: stable.scrollLeft
+      },
+      during,
+      rolledBack: {
+        width: rolledBack.pages[1].width,
+        scrollTop: rolledBack.scrollTop,
+        scrollLeft: rolledBack.scrollLeft
+      }
     })
   }
 

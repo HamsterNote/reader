@@ -56,6 +56,7 @@ import type { ReaderFontScale } from '../../types/fontScale'
 import type {
   ReaderBookmark,
   ReaderEdgeCrop,
+  ReaderLayoutReadingProgress,
   ReaderPageEdgeCrop,
   ReaderTextAnchor,
   ReaderVirtualPaperState
@@ -567,9 +568,11 @@ export type IntermediateDocumentViewerProps = {
     transform: ReaderVirtualPaperState
   ) => void
   /** 原生 Layout 缩放模式的可恢复阅读进度。 */
-  layoutReadingProgress?: ReaderBookmark
+  layoutReadingProgress?: ReaderLayoutReadingProgress
   /** 原生 Layout 滚动后回传文字锚点，页面无文字时回传页内百分比。 */
-  onLayoutReadingProgressChange?: (progress: ReaderBookmark) => void
+  onLayoutReadingProgressChange?: (
+    progress: ReaderLayoutReadingProgress
+  ) => void
   onTextAnchorChange?: (anchor: ReaderTextAnchor | undefined) => void
   readingPositionRef?: Ref<ReaderReadingPositionHandle>
   /**
