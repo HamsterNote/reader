@@ -9,6 +9,10 @@
 
 - Reader has a controlled right-side comment sidebar for PDF layout, PDF text and EPUB, with highlight navigation, replies, editing and confirmed subtree deletion. The public API exports `ReaderCommentStorage`, `createReaderCommentStorage`, and codecs for HNN records and v3 snapshots.
 
+### Changed
+
+- The runtime dependency `@hamster-note/components` is pinned to npm registry version `0.4.0-beta.0`.
+
 ## 3.0.4
 
 - Preserve PDF navigation while its container has no layout; wait for measured geometry, retain position and show a visible error on the 10s deadline. Upstreams the existing WebBase 3.0.2 patch before dependency migration.
