@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLanReaderHandler, type LanReaderDocumentInput } from '../src/lan'
+import { encodePageCursor } from '../src/lan/page-cursor'
 import nativeProgress from './compat/fixtures/epub/native-inline-sidecar.json'
 import nativeHighlight from './compat/fixtures/epub/native-inline-highlight.json'
 
@@ -64,6 +65,81 @@ function setup(
 const pagePath = '/api/document-page?id=book&width=240&height=320'
 const nextPath = (cursor: string) =>
   pagePath + '&cursor=' + encodeURIComponent(cursor)
+
+describe('LAN reader page failures', () => {
+  const goodHighlight = {
+    id: 'readable',
+    text: 'Left column',
+    start: { selectionId: 'page-1', offset: 0 },
+    end: { selectionId: 'page-1', offset: 'Left column'.length }
+  }
+  const invalidHighlight = {
+    id: 'unreadable',
+    text: 'Left column line one through page two',
+    start: { selectionId: 'page-1', offset: 0 },
+    end: { selectionId: 'page-2', offset: 4 }
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  async function failSecondPdfPage() {
+    const { PdfParser } = await import('@hamster-note/pdf-parser')
+    const bytes = Uint8Array.from(await pdfBytes())
+    const document = await PdfParser.encode(bytes.buffer, {})
+    if (!document) throw new Error('Expected a two-page PDF fixture')
+    expect(document.pageNumbers).toEqual([1, 2])
+    const getPage = document.getPageByPageNumber.bind(document)
+    const readPage = vi
+      .spyOn(document, 'getPageByPageNumber')
+      .mockImplementation((number) =>
+        number === 2
+          ? Promise.reject(new Error('Page 2 failed'))
+          : getPage(number)
+      )
+    vi.spyOn(PdfParser, 'encode').mockResolvedValue(document)
+    return readPage
+  }
+
+  it('keeps readable body text and other highlights when a cross-page highlight cannot be verified', async () => {
+    const readPage = await failSecondPdfPage()
+    const input = { format: 'pdf', readBytes: pdfBytes } as const
+    const plain = await setup(input).request(pagePath)
+    expect(plain.statusCode).toBe(200)
+    const { blocks } = JSON.parse(plain.body)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ pageNumber: 1 })
+    expect(blocks[0].text).toContain('Left column line one')
+    expect(readPage).not.toHaveBeenCalledWith(2)
+
+    const highlighted = await setup({
+      ...input,
+      highlights: [invalidHighlight, goodHighlight]
+    }).request(pagePath)
+
+    expect(readPage).toHaveBeenCalledWith(2)
+    expect(highlighted.statusCode).toBe(200)
+    expect(JSON.parse(highlighted.body)).toMatchObject({
+      blocks,
+      highlights: [goodHighlight]
+    })
+  })
+
+  it('returns 422 when the requested body page cannot be read', async () => {
+    const readPage = await failSecondPdfPage()
+    const { request } = setup({ format: 'pdf', readBytes: pdfBytes })
+    const cursor = encodePageCursor({
+      pageNumber: 2,
+      selectionId: 'page-2',
+      offset: 0
+    })
+    const response = await request(nextPath(cursor))
+    expect(readPage).toHaveBeenCalledWith(2)
+    expect(response.statusCode).toBe(422)
+    expect(JSON.parse(response.body)).toEqual({
+      error: 'Document cannot be read'
+    })
+  })
+})
 
 describe('LAN reader protocol', () => {
   it('serves a public shell and rejects invalid credentials, host, origin and writes before obtaining data', async () => {

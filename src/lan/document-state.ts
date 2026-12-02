@@ -118,7 +118,7 @@ async function verifyHighlight(
 ) {
   const pages = await Promise.all(
     document.pageNumbers.slice(startIndex, endIndex + 1).map(document.getPage)
-  )
+  ).catch(() => [])
   const startPage = pages[0]
   const endPage = pages.at(-1)
   if (!startPage || !endPage || pages.some((page) => page === null)) return []
