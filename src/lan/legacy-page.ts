@@ -258,10 +258,12 @@ ${LEGACY_READER_SCRIPT}
           return;
         }
         if (request.status < 200 || request.status >= 300) {
+          var detail;
           try { payload = JSON.parse(request.responseText); }
           catch (error) { payload = null; }
-          setStatus(statusId, payload && typeof payload.detail === "string" ? payload.detail : "读取失败，请稍后重试。", "error");
-          if (statusId === "reader-status" && payload && typeof payload.detail === "string") { renderReaderErrorDetail(document.getElementById(statusId), payload.detail); }
+          detail = payload && typeof payload.detail === "string" ? payload.detail : payload && typeof payload.error === "string" ? payload.error : null;
+          setStatus(statusId, detail || "读取失败，请稍后重试。", "error");
+          if (statusId === "reader-status" && detail) { renderReaderErrorDetail(document.getElementById(statusId), detail); }
           if (onError) { onError(); }
           return;
         }

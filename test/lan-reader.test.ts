@@ -23,6 +23,10 @@ async function fixture(path: string) {
   return readFile(new URL(`./compat/fixtures/${path}`, import.meta.url))
 }
 
+async function fixtureBytes(path: string) {
+  return readFile(new URL(`./fixtures/${path}`, import.meta.url))
+}
+
 function setup(
   input: LanReaderDocumentInput = { format: 'txt', readBytes: txtBytes }
 ) {
@@ -126,6 +130,7 @@ describe('LAN reader page failures', () => {
 
   it('returns 422 when the requested body page cannot be read', async () => {
     const readPage = await failSecondPdfPage()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { request } = setup({ format: 'pdf', readBytes: pdfBytes })
     const cursor = encodePageCursor({
       pageNumber: 2,
@@ -136,8 +141,69 @@ describe('LAN reader page failures', () => {
     expect(readPage).toHaveBeenCalledWith(2)
     expect(response.statusCode).toBe(422)
     expect(JSON.parse(response.body)).toEqual({
-      error: 'Document cannot be read'
+      error: 'Document cannot be read',
+      detail: 'Page 2 failed'
     })
+    expect(consoleError).toHaveBeenCalledWith(
+      'LAN document page failed',
+      expect.objectContaining({ documentId: 'book', error: expect.any(Error) })
+    )
+  })
+})
+
+describe('LAN reader failure diagnostics', () => {
+  it('reads a raster-only scan PDF through the LAN endpoint', async () => {
+    const { request } = setup({
+      format: 'pdf',
+      readBytes: () => fixtureBytes('native-pdf/scan.pdf')
+    })
+    const response = await request(pagePath)
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body).blocks).toEqual([])
+  })
+
+  it('reads a large page-count PDF through the LAN endpoint', async () => {
+    const { request } = setup({
+      format: 'pdf',
+      readBytes: () => fixtureBytes('native-pdf/two-hundred-pages.pdf')
+    })
+    const response = await request(pagePath)
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body).pageInfo).toMatchObject({
+      sourcePageCount: 200
+    })
+  })
+
+  it('returns the password error detail for an encrypted PDF', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { request } = setup({
+      format: 'pdf',
+      readBytes: () => fixtureBytes('native-pdf/encrypted.pdf')
+    })
+    const response = await request(pagePath)
+    expect(response.statusCode).toBe(422)
+    expect(JSON.parse(response.body)).toMatchObject({
+      error: 'Document cannot be read',
+      detail: expect.stringContaining('password')
+    })
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('returns the local-file error detail when an iCloud document is unavailable offline', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { request } = setup({
+      format: 'pdf',
+      readBytes: vi
+        .fn()
+        .mockRejectedValue(new Error('File is not available offline'))
+    })
+    const response = await request(pagePath)
+    expect(response.statusCode).toBe(422)
+    expect(JSON.parse(response.body)).toMatchObject({
+      error: 'Document cannot be read',
+      detail: 'File is not available offline'
+    })
+    expect(consoleError).toHaveBeenCalled()
   })
 })
 
@@ -150,6 +216,8 @@ describe('LAN reader protocol', () => {
       headers: { 'Cache-Control': 'no-store' }
     })
     expect(shell.body).toContain('password-gate')
+    expect(shell.body).toContain('typeof payload.error === "string"')
+    expect(shell.body).toContain('detail || "读取失败，请稍后重试。"')
     expect(shell.body).not.toContain('Searchable note')
     expect((await request('/api/documents', host)).statusCode).toBe(401)
     expect(
@@ -246,7 +314,10 @@ describe('LAN reader format and position compatibility', () => {
     })
     const failed = await Promise.all([request(pagePath), request(pagePath)])
     expect(failed.map(({ statusCode }) => statusCode)).toEqual([422, 422])
-    expect(failed[0]?.body).not.toContain('private path')
+    expect(JSON.parse(failed[0]?.body ?? '')).toMatchObject({
+      error: 'Document cannot be read',
+      detail: 'private path'
+    })
     expect(readBytes).toHaveBeenCalledTimes(1)
     expect((await request(pagePath)).statusCode).toBe(200)
     expect((await request(pagePath)).statusCode).toBe(200)

@@ -107,8 +107,12 @@ export function createLanReaderHandler({
             input.highlights ?? []
           )
           return jsonResponse(200, { ...page, highlights })
-        } catch {
-          return jsonResponse(422, { error: 'Document cannot be read' })
+        } catch (error: unknown) {
+          console.error('LAN document page failed', { documentId: id, error })
+          return jsonResponse(422, {
+            error: 'Document cannot be read',
+            detail: errorMessage(error)
+          })
         }
       }
       case '/api/highlights': {
@@ -122,6 +126,19 @@ export function createLanReaderHandler({
         return jsonResponse(404, { error: 'Not found' })
     }
   }
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message
+  }
+  return String(error)
 }
 
 function documentCatalog(files: readonly LanRecentFile[]): LanRecentFile[] {
