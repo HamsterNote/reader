@@ -142,11 +142,16 @@ describe('LAN reader page failures', () => {
     expect(response.statusCode).toBe(422)
     expect(JSON.parse(response.body)).toEqual({
       error: 'Document cannot be read',
-      detail: 'Page 2 failed'
+      detail: '文档暂时无法读取'
     })
+    expect(response.body).not.toContain('Page 2 failed')
     expect(consoleError).toHaveBeenCalledWith(
       'LAN document page failed',
-      expect.objectContaining({ documentId: 'book', error: expect.any(Error) })
+      expect.objectContaining({
+        documentId: 'book',
+        error: expect.any(Error),
+        cause: expect.any(Error)
+      })
     )
   })
 })
@@ -184,8 +189,9 @@ describe('LAN reader failure diagnostics', () => {
     expect(response.statusCode).toBe(422)
     expect(JSON.parse(response.body)).toMatchObject({
       error: 'Document cannot be read',
-      detail: expect.stringContaining('password')
+      detail: '该 PDF 需要密码'
     })
+    expect(response.body).not.toContain('PasswordException')
     expect(consoleError).toHaveBeenCalled()
   })
 
@@ -203,6 +209,7 @@ describe('LAN reader failure diagnostics', () => {
       error: 'Document cannot be read',
       detail: 'File is not available offline'
     })
+    expect(response.body).not.toContain('iCloud')
     expect(consoleError).toHaveBeenCalled()
   })
 })
@@ -304,9 +311,10 @@ describe('LAN reader format and position compatibility', () => {
   )
 
   it('shares a pending parse and retries after a failed byte read', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const readBytes = vi
       .fn(txtBytes)
-      .mockRejectedValueOnce(new Error('private path'))
+      .mockRejectedValueOnce(new Error('/private/path/document.pdf'))
     const { request } = setup({
       format: 'txt',
       readBytes,
@@ -316,8 +324,18 @@ describe('LAN reader format and position compatibility', () => {
     expect(failed.map(({ statusCode }) => statusCode)).toEqual([422, 422])
     expect(JSON.parse(failed[0]?.body ?? '')).toMatchObject({
       error: 'Document cannot be read',
-      detail: 'private path'
+      detail: '文档暂时无法读取'
     })
+    expect(failed[0]?.body).not.toContain('/private/path/document.pdf')
+    expect(consoleError).toHaveBeenCalledWith(
+      'LAN document page failed',
+      expect.objectContaining({
+        documentId: 'book',
+        cause: expect.objectContaining({
+          message: '/private/path/document.pdf'
+        })
+      })
+    )
     expect(readBytes).toHaveBeenCalledTimes(1)
     expect((await request(pagePath)).statusCode).toBe(200)
     expect((await request(pagePath)).statusCode).toBe(200)
