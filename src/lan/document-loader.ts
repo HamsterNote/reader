@@ -4,6 +4,28 @@ import type {
 } from './document-pagination'
 import type { LanReaderDocumentInput } from './types'
 
+export class LanDocumentReadError extends Error {
+  readonly cause: unknown
+  readonly kind: 'offline' | 'unavailable'
+
+  constructor(cause: unknown) {
+    super('LAN document bytes could not be read')
+    this.name = 'LanDocumentReadError'
+    this.cause = cause
+    this.kind = isOfflineError(cause) ? 'offline' : 'unavailable'
+  }
+}
+
+export class LanDocumentPasswordError extends Error {
+  readonly cause: unknown
+
+  constructor(cause: unknown) {
+    super('LAN PDF requires a password')
+    this.name = 'LanDocumentPasswordError'
+    this.cause = cause
+  }
+}
+
 type ParserDocument = {
   readonly pageCount: number
   readonly pageNumbers: readonly number[]
@@ -51,7 +73,12 @@ export function createDocumentLoader() {
 async function parseDocument(
   input: LanReaderDocumentInput
 ): Promise<LanTextModeDocument> {
-  const bytes = await input.readBytes()
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = await input.readBytes()
+  } catch (error: unknown) {
+    throw new LanDocumentReadError(error)
+  }
   let document: ParserDocument | undefined
   switch (input.format) {
     case 'pdf': {
@@ -60,7 +87,14 @@ async function parseDocument(
         bytes.byteOffset,
         bytes.byteOffset + bytes.byteLength
       )
-      document = await PdfParser.encode(buffer, {})
+      try {
+        document = await PdfParser.encode(buffer, {})
+      } catch (error: unknown) {
+        if (isPdfPasswordError(error)) {
+          throw new LanDocumentPasswordError(error)
+        }
+        throw error
+      }
       break
     }
     case 'epub': {
@@ -89,6 +123,22 @@ async function parseDocument(
     return pending
   }
   return { pageCount: document.pageCount, pageNumbers, getPage }
+}
+
+function isOfflineError(error: unknown): boolean {
+  return (
+    error === 'File is not available offline' ||
+    (error instanceof Error &&
+      error.message === 'File is not available offline')
+  )
+}
+
+function isPdfPasswordError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    Reflect.get(error, 'name') === 'PasswordException'
+  )
 }
 
 async function readPage(

@@ -1,5 +1,9 @@
 import { createLanAccessGuard } from './access-control'
-import { createDocumentLoader } from './document-loader'
+import {
+  createDocumentLoader,
+  LanDocumentPasswordError,
+  LanDocumentReadError
+} from './document-loader'
 import { paginateLanTextDocument } from './document-pagination'
 import { mapVisibleHighlights, resolveInitialCursor } from './document-state'
 import { LEGACY_LAN_PAGE } from './legacy-page'
@@ -107,8 +111,16 @@ export function createLanReaderHandler({
             input.highlights ?? []
           )
           return jsonResponse(200, { ...page, highlights })
-        } catch {
-          return jsonResponse(422, { error: 'Document cannot be read' })
+        } catch (error: unknown) {
+          console.error('LAN document page failed', {
+            documentId: id,
+            error,
+            cause: originalError(error)
+          })
+          return jsonResponse(422, {
+            error: 'Document cannot be read',
+            detail: safeDocumentErrorDetail(error)
+          })
         }
       }
       case '/api/highlights': {
@@ -122,6 +134,20 @@ export function createLanReaderHandler({
         return jsonResponse(404, { error: 'Not found' })
     }
   }
+}
+
+function safeDocumentErrorDetail(error: unknown): string {
+  if (error instanceof LanDocumentPasswordError) return '该 PDF 需要密码'
+  if (error instanceof LanDocumentReadError && error.kind === 'offline') {
+    return 'File is not available offline'
+  }
+  return '文档暂时无法读取'
+}
+
+function originalError(error: unknown): unknown {
+  if (error instanceof LanDocumentPasswordError) return error.cause
+  if (error instanceof LanDocumentReadError) return error.cause
+  return error
 }
 
 function documentCatalog(files: readonly LanRecentFile[]): LanRecentFile[] {
