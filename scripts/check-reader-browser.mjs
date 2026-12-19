@@ -213,6 +213,37 @@ async function run(browserType, mobile, format, version, attack = false) {
       bookmarks: [{ pageNumber: 1, verticalPercentage: 25 }]
     }
   }
+  // Hand-written expectation for the v2 -> current (version 3) comment migration.
+  // Keep this literal independent of production encoders so runtime changes fail loudly.
+  const expectedComments = {
+    version: 3,
+    comments: [
+      {
+        id: 'retained-comment',
+        name: '评论',
+        thumbnail: '',
+        metadata: { title: '', summary: '' },
+        notes: {
+          schemaVersion: 1,
+          data: {
+            type: 'doc',
+            content: [
+              {
+                type: 'paragraph',
+                attrs: { nodeId: 'retained-comment:0' },
+                content: [{ type: 'text', text: 'Keep' }]
+              }
+            ]
+          }
+        },
+        comment: {
+          highlightIds: [highlights.ranges[0].id],
+          parentId: null,
+          createdAt: 1735689800000
+        }
+      }
+    ]
+  }
   const result = { label, passed: false, errors }
   report.cases.push(result)
   try {
@@ -504,7 +535,7 @@ async function run(browserType, mobile, format, version, attack = false) {
       )
     assert.deepEqual(saved.data.annotations.rects, migrated.rects)
     assert.deepEqual(saved.data.annotations.paintings, migrated.paintings)
-    assert.deepEqual(saved.data.comments, initial.comments)
+    assert.deepEqual(saved.data.comments, expectedComments)
     assert.deepEqual(
       saved.data.readerData.bookmarks,
       initial.readerData.bookmarks
