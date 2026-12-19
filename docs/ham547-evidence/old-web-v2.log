@@ -1,0 +1,61 @@
+yarn run v1.22.22
+(node:3253008) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ node scripts/check-reader-browser.mjs
+chromium-desktop-pdf-v2: opening
+chromium-desktop-pdf-v2: engine mounted
+chromium-desktop-pdf-v2: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
+    comments: [
+      {
++       comment: {
++         createdAt: 1735689800000,
++         highlightIds: [
++           'pdf-range-cross-page'
++         ],
++         parentId: null
++       },
+-       content: 'Keep',
+-       createdAt: 1735689800000,
+-       highlightIds: [
+-         'pdf-range-cross-page'
+-       ],
+        id: 'retained-comment',
++       metadata: {
++         summary: '',
++         title: ''
++       },
++       name: '评论',
++       notes: {
++         data: {
++           content: [
++             {
++               attrs: {
++                 nodeId: 'retained-comment:0'
++               },
++               content: [
++                 {
++                   text: 'Keep',
++                   type: 'text'
++                 }
++               ],
++               type: 'paragraph'
++             }
++           ],
++           type: 'doc'
++         },
++         schemaVersion: 1
++       },
++       thumbnail: ''
+-       parentId: null
+      }
+    ],
++   version: 3
+-   version: 2
+  }
+
+Browser integration: 0/1 passed; artifacts: /home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/docs/ham547-evidence/old-web
+error Command failed with exit code 1.
+info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.

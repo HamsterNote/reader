@@ -1,0 +1,15 @@
+yarn run v1.22.22
+(node:3291331) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ vitest run test/reader-snapshot-compat.test.ts
+
+ RUN  v3.2.4 /home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader
+
+ ✓ test/reader-snapshot-compat.test.ts (10 tests) 16ms
+
+ Test Files  1 passed (1)
+      Tests  10 passed (10)
+   Start at  23:30:13
+   Duration  2.60s (transform 1.47s, setup 189ms, collect 1.54s, tests 16ms, environment 491ms, prepare 74ms)
+
+Done in 3.19s.

@@ -1,0 +1,62 @@
+yarn run v1.22.22
+(node:3286612) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ yarn build:webview && yarn verify:webview && yarn typecheck:host
+(node:3286633) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ node scripts/build-webview.mjs
+vite v7.3.1 building client environment for production...
+transforming...
+
+images/checkmark.svg referenced in images/checkmark.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/treeitem-expanded.svg referenced in images/treeitem-expanded.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/treeitem-collapsed.svg referenced in images/treeitem-collapsed.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_viewButton.svg referenced in images/pages_viewButton.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_viewArrow.svg referenced in images/pages_viewArrow.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-zoomIn.svg referenced in images/toolbarButton-zoomIn.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-currentOutlineItem.svg referenced in images/toolbarButton-currentOutlineItem.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewOutline.svg referenced in images/toolbarButton-viewOutline.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewAttachments.svg referenced in images/toolbarButton-viewAttachments.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewLayers.svg referenced in images/toolbarButton-viewLayers.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-pageDown.svg referenced in images/toolbarButton-pageDown.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_closeButton.svg referenced in images/pages_closeButton.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_selected.svg referenced in images/pages_selected.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+[plugin vite:resolve] Module "fs" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+[plugin vite:resolve] Module "path" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+[plugin vite:resolve] Module "crypto" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+✓ 421 modules transformed.
+rendering chunks...
+computing gzip size...
+../webview-dist/index.html                                    0.87 kB │ gzip:     0.43 kB
+../webview-dist/assets/cursor-editorTextHighlight.svg         5.40 kB │ gzip:     2.15 kB
+../webview-dist/assets/worker-entry-Dtffs1su.js          11,340.13 kB
+../webview-dist/assets/ort-wasm-simd-threaded.jsep.wasm  25,906.83 kB │ gzip: 6,100.29 kB
+../webview-dist/assets/webview.css                          341.25 kB │ gzip:    55.72 kB
+../webview-dist/assets/webview.js                        13,072.26 kB │ gzip: 4,195.53 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 9.17s
+webreader.zip: 15879.3 KiB, build dd6e7ada5f13e081, 293 files
+(node:3287611) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ node scripts/verify-webview-assets.mjs
+webview assets OK: 293 files, build dd6e7ada5f13e081
+(node:3287686) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ tsc --project app/tsconfig.json --noEmit
+Done in 17.93s.

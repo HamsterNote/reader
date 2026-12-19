@@ -2,22 +2,22 @@
 
 ## 取证元数据
 
-首次文档提交完成后，在本交付分支 HEAD 上重新执行以下命令。文档中的提交 SHA、环境和退出码必须与日志文件一致。Mac/Xcode 构建单独由 Mac 操作员记录，不用 Linux 结果替代。
+本次五条命令均在本交付分支 HEAD `866f6d6e7ff792dd0efffa49b337a7b43fcbd2c7` 上执行。文档提交后的日志更新不会改变被测试提交，日志中的环境和退出码与下表一致。Mac/Xcode 构建单独由 Mac 操作员记录，不用 Linux 结果替代。
 
 - 环境：Linux x86_64 / Ubuntu，Node v24.15.0，Yarn 1.22.22
-- 运行时间：以 `docs/ham547-evidence/environment.log` 为准
-- 测试提交：待本分支文档提交后回填
+- 运行时间：2026-12-19T15:26:46Z，完整记录见 [environment.log](ham547-evidence/environment.log)
+- 测试提交：`866f6d6e7ff792dd0efffa49b337a7b43fcbd2c7`
 - 原始日志目录：`docs/ham547-evidence/`
 
 ## 五条命令
 
 | 命令 | 环境 | 退出码 | 原始输出 |
 | --- | --- | ---: | --- |
-| `yarn test:run` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 待回填 | [test-run.log](ham547-evidence/test-run.log) |
-| `yarn typecheck` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 待回填 | [typecheck.log](ham547-evidence/typecheck.log) |
-| `yarn typecheck:host` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 待回填 | [typecheck-host.log](ham547-evidence/typecheck-host.log) |
-| `yarn host:check` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 待回填 | [host-check.log](ham547-evidence/host-check.log) |
-| `yarn build` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 待回填 | [build.log](ham547-evidence/build.log) |
+| `yarn test:run` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 0 | [test-run.log](ham547-evidence/test-run.log)，195 files / 2447 tests |
+| `yarn typecheck` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 0 | [typecheck.log](ham547-evidence/typecheck.log) |
+| `yarn typecheck:host` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 0 | [typecheck-host.log](ham547-evidence/typecheck-host.log) |
+| `yarn host:check` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 0 | [host-check.log](ham547-evidence/host-check.log) |
+| `yarn build` | Linux x86_64，Node v24.15.0，Yarn 1.22.22 | 0 | [build.log](ham547-evidence/build.log) |
 
 每个 `.exit` 文件保存命令的原始退出码。日志中的警告保留，不把警告改写成通过理由。Linux 结果只代表 TypeScript、Web 构建、宿主资源和仓内 JS 测试。
 

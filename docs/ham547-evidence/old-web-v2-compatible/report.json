@@ -10,7 +10,7 @@
         {
           "version": 1,
           "sessionId": "browser-session",
-          "requestId": "c-c511c2f5-5033-4590-9b41-c4a4792a69b8-2",
+          "requestId": "c-55f07166-1beb-4e64-bc0a-01c54a345a4f-2",
           "type": "change",
           "payload": {
             "data": {
@@ -165,8 +165,8 @@
             }
           ]
         },
-        "id": "range-124e19ad-0e68-423b-a654-5fb054bfe921",
-        "createdAt": 1797693531710,
+        "id": "range-2d5255c3-9bac-4c56-9f58-57d7b2d6083d",
+        "createdAt": 1797694194959,
         "overlayRectType": "percent",
         "markerStyle": {
           "backgroundColor": "rgba(255, 193, 7, 0.35)"
