@@ -189,6 +189,7 @@ export type PdfEvent = PdfIdentity &
     | {
         readonly type: 'displayed' | 'restored' | 'ready'
         readonly pageNumber: number
+        readonly firstPixelAt?: number
       }
     | {
         readonly type: 'geometry'

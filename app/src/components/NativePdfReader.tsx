@@ -59,7 +59,10 @@ import {
 import { restoreReaderSnapshot } from '../../../src/host/readerSnapshot'
 import { NativePdfSession } from '../../../src/nativePdf/session'
 import { NativePdfControls } from './NativePdfControls'
-import { logNativePdfDiagnostic } from '../../../src/nativePdf/diagnostics'
+import {
+  logNativePdfDiagnostic,
+  nativePdfProcessStartAt
+} from '../../../src/nativePdf/diagnostics'
 import { NativeCanonicalDelivery } from '../../../src/nativePdf/canonicalDelivery'
 import { nativeSelectionConfiguration } from '../../../src/nativePdf/selection'
 import { reduceNativeMenu } from '../../../src/nativePdf/menuOwnership'
@@ -1661,6 +1664,20 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
           pageCount: event.pageCount,
           ...identity
         })
+      if (event.type === 'displayed') {
+        const firstPixelAt =
+          typeof event.firstPixelAt === 'number'
+            ? event.firstPixelAt
+            : Date.now()
+        logNativePdfDiagnostic('reader-pdf-first-pixel', {
+          renderer: 'pdfkit',
+          firstPixelAt,
+          processStartAt: nativePdfProcessStartAt(),
+          firstPixelAfterProcessMs: firstPixelAt - nativePdfProcessStartAt(),
+          pageNumber: event.pageNumber,
+          ...identity
+        })
+      }
     }
     // This handler is the single native event reducer; keep its ordering explicit.
     // eslint-disable-next-line sonarjs/cognitive-complexity

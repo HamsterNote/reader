@@ -3,6 +3,30 @@ const diagnosticsGlobals = globalThis as typeof globalThis & {
   __READER_NATIVE_PDF_DIAGNOSTICS__?: boolean
 }
 
+const processStartAt = (() => {
+  const timeOrigin = globalThis.performance?.timeOrigin
+  return typeof timeOrigin === 'number' && Number.isFinite(timeOrigin)
+    ? timeOrigin
+    : Date.now()
+})()
+
+function releasePerformanceCaptureEnabled(): boolean {
+  return (
+    typeof process !== 'undefined' &&
+    process.env?.EXPO_PUBLIC_HAM548_PERF_CAPTURE === '1'
+  )
+}
+
+export function nativePdfPerformanceEnabled(): boolean {
+  return (
+    diagnosticsGlobals.__DEV__ === true || releasePerformanceCaptureEnabled()
+  )
+}
+
+export function nativePdfProcessStartAt(): number {
+  return processStartAt
+}
+
 const SENSITIVE_KEYS = new Set([
   'sourcetoken',
   'sessiontoken',
@@ -38,9 +62,22 @@ export function logNativePdfDiagnostic(
   payload?: unknown
 ): void {
   if (
-    diagnosticsGlobals.__DEV__ !== true &&
+    !nativePdfPerformanceEnabled() &&
     diagnosticsGlobals.__READER_NATIVE_PDF_DIAGNOSTICS__ !== true
   )
     return
-  console.info(message, sanitize(payload, new WeakSet()))
+  const enriched =
+    message === 'reader-pdf-page-render-census' &&
+    typeof payload === 'object' &&
+    payload !== null &&
+    typeof (payload as Record<string, unknown>).firstRenderAt === 'number'
+      ? {
+          ...(payload as Record<string, unknown>),
+          processStartAt,
+          firstPixelAfterProcessMs:
+            Number((payload as Record<string, unknown>).firstRenderAt) -
+            processStartAt
+        }
+      : payload
+  console.info(message, sanitize(enriched, new WeakSet()))
 }

@@ -466,7 +466,12 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       view.painted = { [weak self, weak view] in
         guard let self = self, view?.superview != nil, generation == self.sourceEpoch,
               self.slots[n]?.intersects(self.scroll.convert(self.scroll.bounds,to:self.content)) == true else { return }
-        if !self.firstDisplayed { self.firstDisplayed = true; self.emit(["type":"displayed","pageNumber":n]); self.emitReady() }
+        if !self.firstDisplayed {
+          self.firstDisplayed = true
+          self.emit(["type":"displayed", "pageNumber":n,
+                     "firstPixelAt": Date().timeIntervalSince1970 * 1000])
+          self.emitReady()
+        }
       }
       wrapper.addSubview(view); content.insertSubview(wrapper,at:0); pageViews[n] = view; view.setNeedsDisplay()
     }

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "metadata": {
+    "deviceModel": "",
+    "iosVersion": "",
+    "fileSha256": "29bc4146372bea70b7e68e60cc32f91e5d1d4063aaa262f8b1296dd47eb7d705",
+    "buildConfiguration": "Release",
+    "commit": "",
+    "xcodeVersion": "",
+    "sdkVersion": ""
+  },
+  "coldStarts": [],
+  "scrollRuns": [],
+  "evidence": {
+    "instruments": [],
+    "deviceLogs": [],
+    "fixture": "test/fixtures/native-pdf/two-hundred-pages.pdf",
+    "commands": []
+  }
+}

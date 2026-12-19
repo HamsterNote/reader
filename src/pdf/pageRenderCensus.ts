@@ -19,12 +19,15 @@ const MAX_TRACKED_PAGES = 32
 
 let pageCanvasRenders = 0
 let lastRenderAt: number | null = null
+let firstRenderAt: number | null = null
 let pages = new Set<number>()
 
 /** 由 PDF.js 渲染队列在真正提交页面渲染时调用。 */
 export function recordPageCanvasRender(pageNumber: number): void {
   pageCanvasRenders += 1
-  lastRenderAt = Date.now()
+  const renderedAt = Date.now()
+  firstRenderAt ??= renderedAt
+  lastRenderAt = renderedAt
   pages.add(pageNumber)
   if (pages.size > MAX_TRACKED_PAGES) {
     pages = new Set([...pages].slice(-MAX_TRACKED_PAGES))
@@ -42,6 +45,7 @@ export function pageRenderCensus(): PageRenderCensus {
 export function resetPageRenderCensus(): void {
   pageCanvasRenders = 0
   lastRenderAt = null
+  firstRenderAt = null
   pages = new Set()
 }
 
@@ -85,6 +89,9 @@ export function parsePageRenderCensusMessage(
     ...(typeof parsed['lastRenderAt'] === 'number'
       ? { lastRenderAt: parsed['lastRenderAt'] }
       : {}),
+    ...(typeof parsed['firstRenderAt'] === 'number'
+      ? { firstRenderAt: parsed['firstRenderAt'] }
+      : {}),
     pdfViewerMounted: parsed['pdfViewerMounted'] === true,
     pdfViewerCanvasNodes:
       typeof parsed['pdfViewerCanvasNodes'] === 'number'
@@ -104,6 +111,7 @@ export function pageRenderCensusReply(requestId?: string): string {
     ...(requestId ? { requestId } : {}),
     pageCanvasRenders: census.pageCanvasRenders,
     pages: census.pages,
+    firstRenderAt,
     lastRenderAt: census.lastRenderAt,
     pdfViewerMounted: document.querySelector('.pdfViewer') !== null,
     pdfViewerCanvasNodes: document.querySelectorAll('.pdfViewer canvas').length

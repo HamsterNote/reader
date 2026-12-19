@@ -39,7 +39,10 @@ import type { IntermediateText } from '@hamster-note/types'
 import type { PdfIdentity } from '../../../src/nativePdf/contracts'
 import { PdfHandoffCoordinator } from '../../../src/nativePdf/handoff'
 import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
-import { logNativePdfDiagnostic } from '../../../src/nativePdf/diagnostics'
+import {
+  logNativePdfDiagnostic,
+  nativePdfPerformanceEnabled
+} from '../../../src/nativePdf/diagnostics'
 import { readerDataFromNativeSnapshot } from '../../../src/nativePdf/hostProgress'
 import {
   isLocalIosPdf,
@@ -85,6 +88,8 @@ export type ReaderScreenProps = {
     texts: IntermediateText[]
   ) => void
 }
+
+const forceWebRenderer = process.env.EXPO_PUBLIC_HAM548_RENDERER === 'web'
 
 export type ReaderScreenHandle = ReaderScreenActions & {
   readonly fileId: string
@@ -276,8 +281,8 @@ function ReaderScreenSession({
   onOcrError,
   onOcrTextsChange
 }: ReaderScreenSessionProps) {
-  const [initialNative] = useState(() =>
-    usesNativePdfLayout(Platform.OS, record)
+  const [initialNative] = useState(
+    () => !forceWebRenderer && usesNativePdfLayout(Platform.OS, record)
   )
   const [nativePdf, setNativePdf] = useState(initialNative)
   const [webMounted, setWebMounted] = useState(!initialNative)
@@ -349,6 +354,17 @@ function ReaderScreenSession({
     if (nativePdf) nativeRef.current?.requestPageRenderCensus?.()
     else webRef.current?.requestPageRenderCensus?.()
   }, [debugCensusToken, nativePdf, nativeIdentity, webIdentity, webMounted])
+
+  // Release S14 capture has no UI dependency. The WebView keeps the first
+  // render timestamp internally, so a few low-frequency census requests are
+  // enough to retrieve it without changing the normal rendering path.
+  useEffect(() => {
+    if (!nativePdfPerformanceEnabled() || nativePdf || !webMounted) return
+    const timers = [250, 750, 1500, 3000].map((delay) =>
+      setTimeout(() => webRef.current?.requestPageRenderCensus?.(), delay)
+    )
+    return () => timers.forEach((timer) => clearTimeout(timer))
+  }, [nativePdf, webMounted, webIdentity.sessionId])
 
   // 设备取证：制造可控的「待确认写入」窗口，供换源时观察 drain 包住 confirmed。
   const lastHoldToken = useRef(debugHoldSaveToken)
