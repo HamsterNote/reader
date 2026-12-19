@@ -9,6 +9,9 @@
 | PDF SHA256 | `29bc4146372bea70b7e68e60cc32f91e5d1d4063aaa262f8b1296dd47eb7d705` |
 | 构建配置 | Release |
 | 代码 commit | 待 Release 构建后填写 |
+| 首屏起点口径 | 应用侧 `performance.timeOrigin`（JS 引擎初始化）到首个非空 PDF 像素。该值不包含 native 进程启动、桥接初始化和 JS bundle 加载。 |
+| Instruments App Launch | 待 Mac 真机采集，作为进程启动到首帧的独立口径 |
+| App Launch 与应用侧数字差值 | 待 Mac 真机采集 |
 
 旧 Web 对照与原生包必须来自同一 commit、同一签名配置、同一台真机和同一份 PDF。上述四项中任一项不一致，整份报告无效。
 
@@ -24,7 +27,7 @@
 | Web/pdfjs | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
 | Native/PDFKit | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
 
-每次记录首屏非空 PDF 像素耗时、峰值常驻内存、页面缓存峰值、临时预览文件、PDF.js 页面 render 调用数、持续内存增长和崩溃情况。原始值不能只保留中位数。
+每次记录首屏非空 PDF 像素耗时、峰值常驻内存、页面缓存峰值、临时预览文件、PDF.js 页面 render 调用数、持续内存增长和崩溃情况。门槛中的首屏数使用应用侧口径，Instruments App Launch 单独记录并填写差值。原始值不能只保留中位数。
 
 ### 60 秒连续滚动
 

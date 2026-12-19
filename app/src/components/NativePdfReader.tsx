@@ -61,6 +61,7 @@ import { NativePdfSession } from '../../../src/nativePdf/session'
 import { NativePdfControls } from './NativePdfControls'
 import {
   logNativePdfDiagnostic,
+  nativePdfPerformanceEnabled,
   nativePdfProcessStartAt
 } from '../../../src/nativePdf/diagnostics'
 import { NativeCanonicalDelivery } from '../../../src/nativePdf/canonicalDelivery'
@@ -675,6 +676,9 @@ const recognizeWithVision =
 const visionProvider = recognizeWithVision
   ? createOcrPageProvider(recognizeWithVision)
   : undefined
+const nativePdfSelectionConfiguration = nativePdfPerformanceEnabled()
+  ? { ...nativeSelectionConfiguration, performanceDiagnostics: 1 }
+  : nativeSelectionConfiguration
 
 export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
   function NativePdfReader(
@@ -1983,7 +1987,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
             setNativeViewportHeight(event.nativeEvent.layout.height)
           }}
           command={command}
-          configuration={nativeSelectionConfiguration}
+          configuration={nativePdfSelectionConfiguration}
           onPdfEvent={(e) => onEvent(e.nativeEvent)}
           style={{ flex: 1 }}
         />

@@ -24,7 +24,10 @@ public class ReaderPdfModule: Module {
     }.runOnQueue(ReaderVisionOcr.queue)
     View(ReaderPdfView.self) {
       Events("onPdfEvent")
-      Prop("configuration") { (view: ReaderPdfView, value: [String: Double]) in view.configuration = value }
+      Prop("configuration") { (view: ReaderPdfView, value: [String: Double]) in
+        view.configuration = value
+        view.updateDiagnosticsConfiguration()
+      }
       Prop("command") { (view: ReaderPdfView, value: [String: Any]?) in
         if let value = value { view.receive(value) }
       }
@@ -185,6 +188,9 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     NotificationCenter.default.addObserver(self, selector: #selector(cancelSelection), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
   }
+  func updateDiagnosticsConfiguration() {
+    ReaderPdfDiagnostics.enabled = configuration["performanceDiagnostics"] == 1
+  }
   deinit { for url in ownedPreviews { try? FileManager.default.removeItem(at:url) }; timer?.invalidate(); previewQueue.cancelAllOperations(); NotificationCenter.default.removeObserver(self) }
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     if (event?.allTouches?.count ?? 0) > 1 { cancelSelection() }
@@ -219,6 +225,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     emit(event)
   }
   func receive(_ c: [String: Any]) {
+    updateDiagnosticsConfiguration()
     guard let type = c["type"] as? String, let request = c["requestId"] as? String else { return }
     if type == "open" {
       reset()
