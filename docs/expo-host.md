@@ -29,7 +29,26 @@ HAM-140 将宿主从 SDK 54 升级到 SDK 57，并通过 config plugin 启用 SD
 `ExpoAppSceneDelegate`。SDK 57 模板仍默认使用旧生命周期，必须重新 prebuild；
 具体原理、验证范围和 macOS 验收步骤见 `ham140-ios-scene.md`。
 
-## 构建命令
+## 启动 Metro
+
+使用仓库根目录的 Yarn 1 lockfile 安装 reader 与宿主依赖。宿主入口
+`app/index.js` 从根安装导入 Expo Router，Expo manifest 因此使用宿主目录内的
+入口生成 bundle URL。Metro 通过现有的跨目录配置读取根依赖和共享源码。
+无需在 `app/` 单独安装，也无需手工创建软链。
+
+从仓库根目录运行：
+
+```bash
+yarn install --frozen-lockfile
+yarn build:webview
+yarn host:start                    # 可用 --port <port> 指定端口
+```
+
+已有 dev client 可以直接连接到此服务。从一份全新 clone 运行
+`bash scripts/check-expo-host-start.sh`，可自动安装、构建并通过 HTTP 验证 iOS
+manifest 和它声明的 bundle。脚本使用临时本地端口，在退出时关闭该 Metro 实例。
+
+## 构建原生 dev client
 
 ```bash
 yarn install --frozen-lockfile
