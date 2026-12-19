@@ -2,6 +2,26 @@
 
 Expo SDK 57 dev client that hosts the Web reader in a `react-native-webview`.
 
+From the repository root, install dependencies, build the WebView assets, and
+start Metro for an existing dev client:
+
+```bash
+yarn install --frozen-lockfile
+yarn build:webview
+yarn host:start                    # optionally: yarn host:start --port <port>
+```
+
+The root lockfile covers both reader and the Expo host. The local entry
+`app/index.js` imports Expo Router from the root installation, so the manifest
+uses an app-relative bundle URL. Metro also uses the root installation for the
+shared reader source. No install in `app/` or manual symlink is needed.
+
+From a fresh clone, run `bash scripts/check-expo-host-start.sh` to install,
+build, and check the iOS manifest and its bundle over HTTP. The script uses a
+temporary localhost port and stops Metro on exit.
+
+To generate or install a native dev client:
+
 ```bash
 # from repository root
 yarn install --frozen-lockfile
