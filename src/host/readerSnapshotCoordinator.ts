@@ -10,10 +10,7 @@ import type { ReaderSnapshot } from './readerSnapshot'
 export type ReaderSnapshotCoordinator = {
   getSnapshot(): ReaderSnapshot
   replace(snapshot: ReaderSnapshot): ReaderSnapshot
-  updateData(
-    data: ReaderData,
-    baseline?: ReaderData
-  ): ReaderSnapshot
+  updateData(data: ReaderData, baseline?: ReaderData): ReaderSnapshot
   updateComments(comments: ReaderSnapshot['comments']): ReaderSnapshot
   removeAnnotation(id: string, rectangle: boolean): ReaderSnapshot
 }
@@ -27,9 +24,7 @@ function changedData(
   const patch = Object.fromEntries(
     [...keys].flatMap((name) => {
       const key = name as keyof ReaderData
-      return incoming[key] === baseline[key]
-        ? []
-        : [[key, incoming[key]]]
+      return incoming[key] === baseline[key] ? [] : [[key, incoming[key]]]
     })
   ) as Partial<ReaderData>
   return { ...current, ...patch }
