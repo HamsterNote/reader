@@ -172,6 +172,21 @@ describe('native annotation business controller', () => {
     expect(shouldPreserveNativeWebMenu('native', 'cancelled')).toBe(true)
     expect(shouldPreserveNativeWebMenu(null, 'geometry')).toBe(false)
   })
+
+  it('clears the native menu when a selection gesture is cancelled', () => {
+    const active = reduceNativeMenu(
+      { owner: null, value: null },
+      { source: 'native-selection-end', value: { left: 10, top: 198 } }
+    ).state
+
+    const cancelled = reduceNativeMenu(active, {
+      source: 'native-selection-cancelled',
+      value: null
+    })
+
+    expect(cancelled.ignored).toBe(false)
+    expect(cancelled.state).toEqual({ owner: null, value: null })
+  })
 })
 
 describe('native drawing history ownership', () => {
