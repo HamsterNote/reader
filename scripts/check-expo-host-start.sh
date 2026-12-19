@@ -31,13 +31,14 @@ if [[ -e app/node_modules || -L app/node_modules ]]; then
   die 'Expected all dependencies in the root installation.'
 fi
 ls -la app/node_modules/ || :
-printf 'PASS A3: no app/node_modules or dependency symlink after installation\n'
 
 scratch=$(mktemp -d)
 expo_pid=
 cleanup() {
   if [[ -n "$expo_pid" ]]; then
-    kill "$expo_pid" 2>/dev/null || :
+    if [[ "$(jobs -pr)" == "$expo_pid" ]]; then
+      kill "$expo_pid" 2>/dev/null || :
+    fi
     wait "$expo_pid" 2>/dev/null || :
     cat "$scratch/expo.log"
   fi
@@ -48,6 +49,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+project_root=$(cd app && pwd -P)
+# Expo URI-encodes the project root in the /status response header.
+expected_status_root=$(node -p 'encodeURI(process.argv[1])' "$project_root")
 port=$(node -e "
   const server = require('node:net').createServer()
   server.listen(0, '127.0.0.1', () => {
@@ -58,18 +62,34 @@ port=$(node -e "
 base_url="http://127.0.0.1:$port"
 printf '$ (cd app && CI=1 EXPO_OFFLINE=1 node ../node_modules/expo/bin/cli start --dev-client --localhost --port %s --max-workers 2)\n' "$port"
 (
-  cd app
+  cd "$project_root"
   export CI=1 EXPO_OFFLINE=1
   exec node ../node_modules/expo/bin/cli start --dev-client --localhost --port "$port" --max-workers 2
 ) > "$scratch/expo.log" 2>&1 &
 expo_pid=$!
 
 deadline=$((SECONDS + 120))
-until curl -fsS --noproxy '*' --max-time 2 "$base_url/status" >/dev/null 2>&1; do
+while :; do
+  status_root=$(curl -fsS --noproxy '*' --max-time 2 -D - -o /dev/null "$base_url/status" 2>/dev/null |
+    awk 'tolower($0) ~ /^x-react-native-project-root:/ {
+      sub(/^[^:]*:[ \t]*/, "")
+      sub(/[ \t\r]+$/, "")
+      print
+    }') || status_root=
+
+  if kill -0 "$expo_pid" 2>/dev/null && (( SECONDS < deadline )); then
+    [[ "$status_root" == "$expected_status_root" ]] && break
+    sleep 1
+    continue
+  fi
+
+  if [[ -n "$status_root" && "$status_root" != "$expected_status_root" ]]; then
+    die "Port $port is occupied by another checkout ($status_root). Expected $expected_status_root."
+  fi
   kill -0 "$expo_pid" 2>/dev/null || die 'Expo exited before Metro was ready.'
-  (( SECONDS < deadline )) || die 'Timed out waiting for Metro.'
-  sleep 1
+  die 'Timed out waiting for Metro.'
 done
+printf 'Metro project root: %s\n' "$project_root"
 
 printf "\$ curl -H 'expo-platform: ios' -H 'Accept: application/expo+json,application/json' %s/\n" "$base_url"
 manifest_status=$(curl -sS --noproxy '*' --max-time 30 -o "$scratch/manifest.json" \
@@ -79,7 +99,6 @@ printf 'Manifest HTTP %s\n' "$manifest_status"
 cat "$scratch/manifest.json"
 printf '\n'
 [[ "$manifest_status" == 200 ]] || die 'Expected HTTP 200 from the iOS manifest.'
-printf 'PASS A1: Expo started from a fresh clone and served the iOS manifest\n'
 
 bundle_url=$(node -e '
   const { launchAsset } = require(process.argv[1])
@@ -97,5 +116,9 @@ printf '\n'
 [[ "$bundle_response" == $'http_code=200\ncontent-type=application/javascript' ||
    "$bundle_response" == $'http_code=200\ncontent-type=application/javascript;'* ]] ||
   die 'Expected an HTTP 200 JavaScript bundle.'
-printf 'PASS A2: launchAsset.url served a JavaScript bundle without /../\n'
-printf 'PASS A1–A3\n'
+kill -0 "$expo_pid" 2>/dev/null || die 'Expo exited before validation completed.'
+printf '%s\n' \
+  'PASS A3: no app/node_modules or dependency symlink after installation' \
+  'PASS A1: Expo started from a fresh clone and served the iOS manifest' \
+  'PASS A2: launchAsset.url served a JavaScript bundle without /../' \
+  'PASS A1–A3'
