@@ -18,7 +18,7 @@
 | S09 | Layout 停在页内 35%、文字可见 48%，切 Text，翻页/改字号/方向后返回 Layout | Layout 按几何续读，Text 按安全首行续读，误差不超过 2 CSS px | 未执行跨模式设备生命周期，工具与数据兼容取证归属 HAM-546 | 待 HAM-546 记录 | `positioned-runs.pdf`、Text fixture | 待 HAM-546 附件 | 待 HAM-546 提供可见行与进度快照 | 未完成：未执行 + 原因：等待工具与数据兼容取证 + 归属 HAM-546 |
 | S10 | 注入一次保存失败，退出并重试，交错进度与绘图后重开 | 失败不卸载、不虚报成功，重试保留最新字段，旧原件完整 | 未执行保存屏障设备闭环，工具与数据兼容取证归属 HAM-546 | 待 HAM-546 记录 | V5 快照、保存失败注入 fixture | 待 HAM-546 附件 | 待 HAM-546 提供写入/ACK、revision 与重开 diff | 未完成：未执行 + 原因：等待工具与数据兼容取证 + 归属 HAM-546 |
 | S11 | 打开坏 PDF、无权限 PDF、加密 PDF，加载中切换文件，使用缺少原生模块的 Expo Go | 错误分类明确并可重试，无旧页面/迟到写入，Expo Go 提示使用 dev client | 未执行原生错误与隔离设备闭环，页面阅读闭环取证归属 HAM-545 | 待 HAM-545 记录 | `corrupt.pdf`、`encrypted.pdf`、权限 fixture | 待 HAM-545 附件 | 待 HAM-545 提供 fileId/session 与磁盘 diff | 未完成：未执行 + 原因：等待页面阅读闭环取证 + 归属 HAM-545 |
-| S12 | 扫描页关闭 OCR 长按，再注入既有 provider 后启用，并注入 provider 失败 | 关闭时无伪文字，启用后页码映射正确，失败回调不清数据 | 历史记录明确为未覆盖，本轮没有真实 provider/真机原始识别数据 | 待 Mac 操作员记录 | `scan.pdf`、`native-ocr-scan.pdf`、真实 provider 配置 | 待 Mac 操作员附件 | 待 Mac 操作员提供识别文本、页码映射和错误事件 | 未完成：未覆盖；若设备/provider 不可用，结论为环境受限无法评估 |
+| S12 | 扫描页关闭 OCR 长按，再注入既有 provider 后启用，并注入 provider 失败 | 关闭时无伪文字，启用后页码映射正确，失败回调不清数据 | 环境受限无法评估：Mac 构建退出码 70，未安装或启动 dev client，识别文本和页码映射未产生 | macOS 27.2 / Xcode 27.3；iPhone Air Simulator 不可用；Dog iPhone Offline | `test/fixtures/pdf/native-ocr-scan.pdf`；Vision `VNRecognizeTextRequest` accurate + `zh-Hans`/`zh-Hant`/`en-US` 或 `en` | `ham547-evidence/mac/ham547-mac-evidence.md` 与两份原始日志 | 识别文本：未产生；页码映射：未产生；原因：CoreSimulator 版本不兼容且真机 Offline | 未完成：环境受限无法评估；恢复条件：匹配 CoreSimulator + 在线授权 iPhone |
 | S13 | A/B 文件往返、双栏同文件、不同存储同名文件、保存失败时切换，重开并比对 | storageId/path/pane/session 隔离，只有活动栏写位置，失败保留原文件 | 未执行文件/栏隔离设备闭环，工具与数据兼容取证归属 HAM-546 | 待 HAM-546 记录 | 同名异内容 PDF、双栏 V5 fixture | 待 HAM-546 附件 | 待 HAM-546 提供轨迹、快照和加载失败/保存拒绝结果 | 未完成：未执行 + 原因：等待工具与数据兼容取证 + 归属 HAM-546 |
 
 ## 共享选区规格场景
@@ -51,6 +51,6 @@
 
 - HAM-545 回填 S01–S06、S08、S11 及 SEL-01–SEL-19 的设备步骤、原始日志、截图/录屏和快照 diff。
 - HAM-546 回填 S07、S09、S10、S13 的工具、数据和生命周期证据。
-- S12 的真实 Vision OCR 结论单独记录为“达标 / 不达标 / 环境受限无法评估”，不得用 Linux 测试或合成缓存替代真实 provider 识别质量。
+- S12 的真实 Vision OCR 结论为“环境受限无法评估”，原始 provider、样本、识别文本和页码映射已记录。不得用 Linux 测试或合成缓存替代真实 provider 识别质量。
 - 当前仓内独立证据包括 `docs/ham547-evidence/test-run.log`、`snapshot-compat.log` 和旧 Web 对照报告。它们不把未执行的原生设备场景标记为通过。
 

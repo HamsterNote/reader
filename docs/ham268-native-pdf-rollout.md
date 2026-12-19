@@ -34,7 +34,7 @@ yarn host:ios --device
 yarn host:start --lan
 ```
 
-Mac 记录必须包含 macOS、Xcode、iOS SDK、设备型号/iOS、构建命令、产物路径、提交 SHA 和 fixture 哈希。当前分支的 Mac/Xcode 记录由 Mac 操作员补入本单附件，本 Linux 记录不能替代 Swift 或真机证据。
+Mac 记录必须包含 macOS、Xcode、iOS SDK、设备型号/iOS、构建命令、产物路径、提交 SHA 和 fixture 哈希。当前取证使用 macOS 27.2、Xcode 27.3 (27C47)、Apple silicon arm64，构建退出码为 70。CoreSimulator 1174.21.0 低于 Xcode build version 1215.3.0，导致 simulator destination 不可用，连接的 `Dog iPhone (27.2.1)` 也处于 Offline。完整记录见 `docs/ham547-evidence/mac/`。这条结论为环境受限无法评估，Linux 结果不能替代 Swift 或真机证据。
 
 ### Expo Go 与原生能力缺失
 
@@ -70,8 +70,8 @@ Expo Go 不包含 `ReaderPdf` 原生模块。缺少模块或 native view 时，`
 
 ## 待补证据
 
-- Mac/Xcode dev client 构建、产物路径和真机设备记录由 Mac 操作员补充。本 Linux 环境没有 Xcode、iOS SDK 或 Swift 真机通道。
+- Mac/Xcode dev client 构建未生成可安装产物，原因是 CoreSimulator 版本不兼容。恢复条件是安装匹配 Xcode 27.3 的 CoreSimulator，并连接、解锁、授权在线 iPhone 后重新构建。
 - S01–S06、S08、S11 以及共享选区场景等待 HAM-545 的页面阅读闭环证据。
 - S07、S09、S10、S13 等待 HAM-546 的工具与数据兼容证据。
-- Vision OCR/extraOCR 历史上未覆盖。本轮没有真实 provider 配置、识别文本和页码映射，因此结论为「环境受限无法评估」，前置条件是可用的 iOS dev client、真实扫描样本和已配置 provider。不得使用合成缓存或 Linux 测试改写此结论。
+- Vision OCR/extraOCR 历史上未覆盖。本轮样本为 `test/fixtures/pdf/native-ocr-scan.pdf`，provider 预期为 Apple Vision `VNRecognizeTextRequest`，accurate、语言 `zh-Hans`/`zh-Hant`/`en-US` 或 `en`。构建未进入运行阶段，识别文本和页码映射均未产生，结论为「环境受限无法评估」。恢复前置条件是可用的 iOS dev client、真实扫描样本、已配置 provider 和在线授权设备。不得使用合成缓存或 Linux 测试改写此结论。
 
