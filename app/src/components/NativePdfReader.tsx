@@ -57,6 +57,7 @@ import {
   paintingPageId
 } from '../../../src/nativePdf/strokes'
 import { restoreReaderSnapshot } from '../../../src/host/readerSnapshot'
+import { mergeReaderData } from '../../../src/host/readerSnapshotCoordinator'
 import { NativePdfSession } from '../../../src/nativePdf/session'
 import { NativePdfControls } from './NativePdfControls'
 import { logNativePdfDiagnostic } from '../../../src/nativePdf/diagnostics'
@@ -235,17 +236,30 @@ function syncNativeWebAnnotations(
   try {
     const restored = restoreReaderSnapshot(data)
     const current = annotations.getSnapshot()
-    annotations.replaceSnapshot(
+    const coordinated = mergeReaderData(
       {
+        ...restored.data,
+        ranges: [...current.ranges],
+        rects: [...current.rects],
+        pagePaintings: { ...current.pagePaintings }
+      },
+      {
+        ...restored.data,
         ranges: [
           ...rangesForNativeWebOperation(
             current.ranges,
             restored.data.ranges ?? [],
             operation
           )
-        ],
-        rects: [...current.rects],
-        pagePaintings: current.pagePaintings
+        ]
+      },
+      restored.data
+    )
+    annotations.replaceSnapshot(
+      {
+        ranges: coordinated.ranges ?? [],
+        rects: coordinated.rects ?? [],
+        pagePaintings: coordinated.pagePaintings ?? {}
       },
       { preserveHistory: true }
     )

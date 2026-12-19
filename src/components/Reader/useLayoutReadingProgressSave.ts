@@ -21,8 +21,8 @@ const positionKey = (value: unknown): string => {
   return zoom ? `${key}:${zoom.scale}:${zoom.baseline}` : key
 }
 
-const SAVE_DEBOUNCE_MS = 100
-const SAVE_MAX_WAIT_MS = 1000
+export const SAVE_DEBOUNCE_MS = 100
+export const SAVE_MAX_WAIT_MS = 1000
 
 type ReadingProgressField = 'layoutReadingProgress' | 'textReadingProgress'
 
