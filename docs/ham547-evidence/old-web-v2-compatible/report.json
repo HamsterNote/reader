@@ -1,0 +1,177 @@
+{
+  "command": "yarn check:browser",
+  "offline": true,
+  "cases": [
+    {
+      "label": "chromium-desktop-pdf-v2",
+      "passed": true,
+      "errors": [],
+      "initialWrites": [
+        {
+          "version": 1,
+          "sessionId": "browser-session",
+          "requestId": "c-c511c2f5-5033-4590-9b41-c4a4792a69b8-2",
+          "type": "change",
+          "payload": {
+            "data": {
+              "comments": {
+                "version": 3,
+                "comments": [
+                  {
+                    "id": "retained-comment",
+                    "name": "评论",
+                    "thumbnail": "",
+                    "metadata": {
+                      "title": "",
+                      "summary": ""
+                    },
+                    "notes": {
+                      "schemaVersion": 1,
+                      "data": {
+                        "type": "doc",
+                        "content": [
+                          {
+                            "type": "paragraph",
+                            "attrs": {
+                              "nodeId": "retained-comment:0"
+                            },
+                            "content": [
+                              {
+                                "type": "text",
+                                "text": "Keep"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "comment": {
+                      "highlightIds": [
+                        "pdf-range-cross-page"
+                      ],
+                      "parentId": null,
+                      "createdAt": 1735689800000
+                    }
+                  }
+                ]
+              },
+              "readerData": {
+                "layoutReadingProgress": {
+                  "pageNumber": 1,
+                  "verticalPercentage": 0
+                },
+                "bookmarks": [
+                  {
+                    "pageNumber": 1,
+                    "verticalPercentage": 25
+                  }
+                ]
+              },
+              "annotations": {
+                "version": 5,
+                "ranges": [
+                  {
+                    "id": "pdf-range-cross-page",
+                    "text": "Right column line twoSecond page",
+                    "start": {
+                      "selectionId": "page-1",
+                      "offset": 61
+                    },
+                    "end": {
+                      "selectionId": "page-2",
+                      "offset": 11
+                    },
+                    "createdAt": 1735689700000,
+                    "overlayRectType": "percent",
+                    "rectsBySelectionId": {
+                      "page-1": [
+                        {
+                          "x": 55,
+                          "y": 20,
+                          "width": 35,
+                          "height": 5
+                        }
+                      ],
+                      "page-2": [
+                        {
+                          "x": 5,
+                          "y": 13.5,
+                          "width": 22.75,
+                          "height": 5
+                        }
+                      ]
+                    },
+                    "markerStyle": {
+                      "backgroundColor": "rgba(255, 193, 7, 0.35)"
+                    }
+                  },
+                  {
+                    "id": "pdf-range-left-column",
+                    "text": "Left column line one",
+                    "start": {
+                      "selectionId": "page-1",
+                      "offset": 0
+                    },
+                    "end": {
+                      "selectionId": "page-1",
+                      "offset": 20
+                    },
+                    "createdAt": 1735689701000,
+                    "overlayRectType": "px",
+                    "rectsBySelectionId": {
+                      "page-1": [
+                        {
+                          "x": 20,
+                          "y": 32.9,
+                          "width": 97.8,
+                          "height": 12
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "rects": [],
+                "paintings": {}
+              }
+            },
+            "revision": 1
+          },
+          "sourceToken": "browser-secret"
+        }
+      ],
+      "highlightInk": {
+        "original": 109,
+        "readable": 109,
+        "tinted": 1163
+      },
+      "networkRequests": [],
+      "savedRange": {
+        "start": {
+          "selectionId": "page-1",
+          "offset": 20
+        },
+        "end": {
+          "selectionId": "page-1",
+          "offset": 38
+        },
+        "text": "Left column line t",
+        "rectsBySelectionId": {
+          "page-1": [
+            {
+              "x": 4.9951171875,
+              "y": 17.26953125,
+              "width": 18.89901351928711,
+              "height": 3.3320312500000093
+            }
+          ]
+        },
+        "id": "range-124e19ad-0e68-423b-a654-5fb054bfe921",
+        "createdAt": 1797693531710,
+        "overlayRectType": "percent",
+        "markerStyle": {
+          "backgroundColor": "rgba(255, 193, 7, 0.35)"
+        }
+      }
+    }
+  ]
+}

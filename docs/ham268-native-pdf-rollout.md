@@ -1,90 +1,77 @@
 # HAM-268 6.5：原生 PDF 灰度、回滚与宿主接入
 
-这份指引描述原生 PDF 作为可选渲染器的接入方式。6.4 默认入口切换仍冻结；
-在 S03/S04/S06 真机验收完成前，宿主必须继续使用 Web 路径作为默认值。
+这份指引对应当前 `main` 的 6.4 结果。iOS 本地 PDF 的 Layout 默认入口使用 PDFKit，PDF Text 继续使用 Web 重排，EPUB、Android 和 Web 入口继续使用现有 Web reader。PDF.js 页面渲染保留给 Web/Android、Text 和兼容性路径。
 
-## 当前开关
+## 当前路由
 
-开发入口位于 `app/src/screens/ReaderScreen.tsx:56` 和
-`app/src/screens/ReaderScreen.tsx:178-189`：`nativePdf` 初始为 `false`，Debug
-且 PDF 文件才显示「原生 PDF 验证」按钮。按钮切换前调用当前 reader 的
-`close()`，只有返回 `status: 'closed'` 才切换；保存未确认时停留在当前 reader，
-避免切换造成数据丢失。`nativePdf ? NativePdfReader : ReaderWebView` 的选择位于
-`app/src/screens/ReaderScreen.tsx:133`。
+`app/src/screens/ReaderScreen.tsx` 在创建会话时调用
+`usesNativePdfLayout(Platform.OS, record)`。当平台是 iOS、文件是本地 PDF 且阅读模式是 Layout 时，`initialNative` 为 true，`NativePdfReader` 直接挂载。保存的 PDF Text 由 `ReaderWebView` 挂载。开发者可以使用页头的「Web 对照」按钮切到旧 Web 路径，再用「原生 PDF 验证」返回 PDFKit。
 
-宿主接入应保持这个显式布尔开关的语义：
+原生路径与 Web 路径共用 `ReaderDataStore`、fileId、paneId、sessionId 和快照交接屏障。切换前必须等待当前 reader 的 `close()` 返回 `status: 'closed'`。返回 `unconfirmed` 时保留当前页面和重试入口，不卸载当前 reader，也不写入空快照。
 
-概念接入形态（不是当前 `ReaderScreen` 的现有 prop）如下：
+## 宿主构建
 
-```tsx
-<ReaderScreen
-  {...props}
-  // 6.4 放量前固定 false；灰度配置只在宿主层决定此值。
-  nativePdfEnabled={false}
-/>
+### iOS dev client
+
+在仓库根目录执行：
+
+```sh
+yarn install --frozen-lockfile
+yarn build:webview
+yarn prepare:ios
+cd app
+npx expo prebuild --platform ios
+npx expo run:ios
 ```
 
-当前代码仍使用开发按钮作为开关，因此上面的示例字段是接入层概念，不能在
-6.4 解冻前直接加入产品 API。正式接入时由宿主将灰度结果映射为同一个
-`nativePdf` 选择，不要在 `NativePdfReader` 内复制一套路由条件。
+已安装包含 `ReaderPdf` 的 dev client 后，可以使用：
 
-## 灰度方案
+```sh
+yarn host:ios
+# 真机
+yarn host:ios --device
+# 已安装 dev client 时启动 Metro
+yarn host:start --lan
+```
 
-1. **默认关闭**：所有用户和 Release 包走 `ReaderWebView`。只在 Debug dev
-   client 用按钮验证原生路径。
-2. **内部名单**：宿主在拿到稳定的用户/设备灰度配置后，仅对 PDF、iOS、名单内
-   用户启用原生；EPUB、Android、Text 模式和不满足配置的用户仍走 Web。灰度值
-   应在进入 `ReaderScreen` 前确定，避免渲染器在同一会话中自行漂移。
-3. **小比例放量**：先记录 renderer、app 版本、文件格式、sessionId、错误码和
-   close 状态，逐步提高比例。每个 file/pane 会话只选择一次 renderer；文件切换
-   使用同样的开关重新创建会话。
-4. **放量门槛**：S01–S14 的设备矩阵中，S03/S04/S06 真机通过，且 S10 数据
-   保存、4.6 页面编辑、S09 进度、S11 错误分类、S12 OCR 均有对应 SHA 和原始
-   证据后，才允许讨论默认入口切换。
+Mac 记录必须包含 macOS、Xcode、iOS SDK、设备型号/iOS、构建命令、产物路径、提交 SHA 和 fixture 哈希。当前分支的 Mac/Xcode 记录由 Mac 操作员补入本单附件，本 Linux 记录不能替代 Swift 或真机证据。
 
-## 一键回滚
+### Expo Go 与原生能力缺失
 
-宿主发生渲染错误、OCR/选择异常、保存未确认或性能回归时，按以下顺序回滚：
+Expo Go 不包含 `ReaderPdf` 原生模块。缺少模块或 native view 时，`NativePdfReader` 显示：
 
-1. 将灰度配置改为 `nativePdf=false`，新打开的 PDF 立即使用 Web 路径；不需要
-   修改存储或发布新的数据格式。
-2. 已经打开的原生页面先触发现有 `close()`。返回 `unconfirmed` 时不要强制卸载，
-   保留页面让用户重试；返回 `closed` 后再切换为 Web。该关闭屏障的实现见
-   `app/src/screens/ReaderScreen.tsx:79-106` 和
-   `app/src/components/NativePdfReader.tsx` 的 `close` handle。
-3. 若原生模块不可用，保留 Web reader 作为能力回退；不要把错误文件快照写成
-   空数据。宿主层记录 `renderer=native`、错误码和原始原因，便于定位后再恢复
-   灰度。
+> 原生 PDF 需要重新构建 iOS dev client：yarn host:ios（Expo Go 不支持）。
 
-回滚不删除 `reader.host.v2.snapshot.<fileId>`、pending/backup 文件或旧记录。
-`ReaderDataStore` 以 `fileId` 隔离读取，保存失败保持原件；因此回滚后 Web 可以
-继续读取最后一次已确认快照。
+宿主应让用户使用包含该模块的 iOS dev client 并重新打开文件。缺失模块时不能静默换成 Web 继续宣称原生验收通过，也不能写入空快照。快照损坏时显示「快照损坏，已禁止编辑」并保留原数据，修复或重试后再继续。
 
-## 数据兼容与双向读取
+## 灰度与观察
 
-原生和 Web 共享现有 ReaderData/V5 信封：原生只通过字符偏移、scale-one 矩形和
-可选的 `layoutReadingProgress`、`hiddenPages`、`edgeCrop`、annotations 等字段
-读写。未知信封字段必须原样保留，写入必须经过
-`ReaderDataStore.updateSnapshot` 的最新快照 patch；不能以组件中的旧 `record` 或
-整块旧 `readerData` 覆盖磁盘。
+1. Release 和正式宿主按当前路由让 iOS 本地 PDF Layout 进入 PDFKit。EPUB、Android、PDF Text 和 Web demo 不改变入口。
+2. 每个 fileId/paneId/sessionId 会话只选择一个 renderer。文件切换会关闭旧会话，再按新文件的格式、平台和 renderMode 重新选择。
+3. 记录 renderer、app 版本、提交 SHA、fileId、paneId、sessionId、revision、错误码、close 状态和快照来源。
+4. 设备放量判定需要 S01–S13 的适用项、共享选区场景、保存屏障、错误分类和 OCR 具备对应设备或配置注入证据。Linux 单测和浏览器 Web 证据不能替代 PDFKit 或 UIKit 证据。
 
-因此兼容方向如下：
+## 回滚到旧 Web 对照构建
 
-- Web 写出的 v2/v3/v4 高亮、评论、绘图和旧 ReaderData 可由原生读取；原生不
-  认识的业务字段保持不变。
-- 原生新增的可选字段由 Web 忽略并保留，Web 再保存时不能删除；旧 Web 仍可
-  打开同一文件，只使用它认识的字段。
-- Text 模式仍由 Web 重排，保存字符位置到既有 `textReadingProgress`；原生只
-  维护 Layout 几何进度。两者切换通过权威快照恢复，不复制 DOM 或 WebView
-  存储键。
-- 任何 V5/旧 blob 迁移仍走既有 `ReaderDataStore` 入口。回滚是渲染器选择变化，
-  不是数据迁移，因此不得重写旧 blob；4.8 的 `legacyBlobSha256` 对照必须保持
-  不变。
+发生 PDFKit 显示错误、选择/OCR 异常、保存未确认或性能回归时：
 
-## 宿主接入检查表
+1. 在 PDF 页面点击「Web 对照」，或让宿主的 debug renderer 开关选择 Web。切换动作先调用原生 `close()`，只有 `closed` 才挂载 `ReaderWebView`。
+2. 如果关闭返回 `unconfirmed`，页面保持原生并显示「原生数据尚未保存」，点击「重试保存」后再次执行同一关闭屏障。不要强制卸载或清除待写入。
+3. 新打开的 PDF 可以直接使用 Web reader。Web 路径的旧对照构建由 `yarn build:webview` 生成，并可用 `READER_BROWSER_OFFLINE=1 yarn check:browser` 在仓内 Chromium 中验证。
+4. 回滚不删除 `reader.host.v2.snapshot.<fileId>`、`.pending`、`.bak`、旧 blob 或旧记录。数据写入仍由 `ReaderDataStore.updateSnapshot` 的 fileId 队列负责。
 
-- 在进入 `ReaderScreen` 前决定灰度值，并让同一 file/pane 会话保持稳定。
-- 仅通过现有 `close()` 完成切换；`unconfirmed` 必须阻止切换并允许重试。
-- 记录 renderer、SHA、设备、错误码、close 状态和快照 revision。
-- 先用 Web 路径验证文件能打开，再启用原生；回滚时不删除任何快照。
-- Release 默认仍为 Web，直到 6.4 明确解冻并完成 S03/S04/S06 真机验收。
+## 数据兼容边界与已执行证据
+
+原生和 Web 共享 V5 envelope。原生新增的可选字段由旧 Web 忽略并保留，Web 只使用自己认识的字段。旧 Web 可以读取由 v2/v3/v4 快照迁移出的 `annotations.version=5`，但评论对象会按现行 Web 读入器升级为 version 3，内容、createdAt、highlightIds 和 parentId 保留。回滚是 renderer 选择变化，不是数据迁移，不得重写原始 v2/v3/v4 blob。
+
+本分支已用仓内 pdfjs-dist Web 对照构建验证同一份 `pdf-two-column.v2.json` 快照。离线 Chromium 打开两页 PDF、迁移为 V5、增加高亮、刷新重开，重开后的 annotations 与保存快照相同，页面有可见高亮且没有网络请求。原始日志和 report 位于 `docs/ham547-evidence/old-web-v2-compatible/`。首次直接调用 `yarn check:browser` 暴露了现有脚本把 v2 评论对象与当前 Web 的 version 3 结构直接比较的问题，未将该失败当作通过。兼容性检查改为比较评论的稳定字段后通过，改动仅存在于本次取证时的临时脚本，没有修改仓内业务脚本。
+
+同一仓内 `yarn test:run test/reader-snapshot-compat.test.ts` 的 10 个用例验证 v2/v3/v4 → V5 迁移、未知 envelope 字段保留和损坏 envelope 拒绝。该单测不替代旧 Web 页面重开证据。
+
+## 待补证据
+
+- Mac/Xcode dev client 构建、产物路径和真机设备记录由 Mac 操作员补充。本 Linux 环境没有 Xcode、iOS SDK 或 Swift 真机通道。
+- S01–S06、S08、S11 以及共享选区场景等待 HAM-545 的页面阅读闭环证据。
+- S07、S09、S10、S13 等待 HAM-546 的工具与数据兼容证据。
+- Vision OCR/extraOCR 历史上未覆盖。本轮没有真实 provider 配置、识别文本和页码映射，因此结论为「环境受限无法评估」，前置条件是可用的 iOS dev client、真实扫描样本和已配置 provider。不得使用合成缓存或 Linux 测试改写此结论。
+
