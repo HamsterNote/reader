@@ -1521,7 +1521,9 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         ocrInFlight.current.clear()
         ocrCached.current.clear()
         if (undoTimer.current) clearTimeout(undoTimer.current)
-        const freezePosition = activePane.current && guard.ready
+        const freezePosition =
+          activePane.current &&
+          (guard.ready || visibleGeometry.current.length > 0)
         if (!freezePosition) enqueue({ type: 'cancel' })
         post({ type: 'dismiss' })
         setMenuWithSource(null, 'close')

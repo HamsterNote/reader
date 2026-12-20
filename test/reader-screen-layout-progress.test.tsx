@@ -270,7 +270,7 @@ async function drainCommands(
   throw new Error('PDFKit command queue did not drain')
 }
 
-async function loadNative(simulateLayout = false) {
+async function loadNative(simulateLayout = false, displayReady = true) {
   const command = nativeCommand()!
   expect(command?.type).toBe('open')
   const { fileId, paneId, sessionId, generation } = command
@@ -282,8 +282,10 @@ async function loadNative(simulateLayout = false) {
   )
   await emit(identity, { type: 'loaded', pageCount: 3 })
   const commands = await drainCommands(identity, simulateLayout)
-  await emit(identity, { type: 'displayed', pageNumber: 1 })
-  await emit(identity, { type: 'restored', pageNumber: 1 })
+  if (displayReady) {
+    await emit(identity, { type: 'displayed', pageNumber: 1 })
+    await emit(identity, { type: 'restored', pageNumber: 1 })
+  }
   return { identity, commands }
 }
 
@@ -521,36 +523,39 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
     expect(screen.queryByTestId('pdfkit')).toBeNull()
   })
 
-  it('writes a late stopped geometry and waits for its ACK on the first close', async () => {
-    const { ref, write, snapshot, commits } = await mountReader()
-    const { identity } = await loadNative()
-    await move(identity, 35)
-    const held = deferred()
-    const storageWrite = write.getMockImplementation()!
-    write.mockImplementation(async (key, value) => {
-      if (key === snapshotKey) await held.promise
-      return storageWrite(key, value)
-    })
-    let close!: ReturnType<ReaderScreenHandle['close']>
-    await act(async () => {
-      close = ref.current!.close()
-    })
-    expect(nativeCommand()?.type).toBe('freezePosition')
-    await move(identity, 54, true)
-    await advance(SAVE_DEBOUNCE_MS)
-    expect(commits()).toHaveLength(0)
-    await confirmStoppedPosition(identity, 70)
-    expect(commits()).toHaveLength(1)
-    expect(snapshot().data.layoutReadingProgress).toEqual(originalPosition)
-    expect(screen.getByTestId('pdfkit')).toBeVisible()
-    await act(async () => held.resolve())
-    await expect(close).resolves.toMatchObject({ status: 'closed' })
-    expect(snapshot().data.layoutReadingProgress).toEqual({
-      pageNumber: 1,
-      verticalPercentage: 70
-    })
-    expect(screen.queryByTestId('pdfkit')).toBeNull()
-  })
+  it.each([true, false])(
+    'writes a late stopped geometry on first close (display ready=%s)',
+    async (displayReady) => {
+      const { ref, write, snapshot, commits } = await mountReader()
+      const { identity } = await loadNative(false, displayReady)
+      await move(identity, 35)
+      const held = deferred()
+      const storageWrite = write.getMockImplementation()!
+      write.mockImplementation(async (key, value) => {
+        if (key === snapshotKey) await held.promise
+        return storageWrite(key, value)
+      })
+      let close!: ReturnType<ReaderScreenHandle['close']>
+      await act(async () => {
+        close = ref.current!.close()
+      })
+      expect(nativeCommand()?.type).toBe('freezePosition')
+      await move(identity, 54, true)
+      await advance(SAVE_DEBOUNCE_MS)
+      expect(commits()).toHaveLength(0)
+      await confirmStoppedPosition(identity, 70)
+      expect(commits()).toHaveLength(1)
+      expect(snapshot().data.layoutReadingProgress).toEqual(originalPosition)
+      expect(screen.getByTestId('pdfkit')).toBeVisible()
+      await act(async () => held.resolve())
+      await expect(close).resolves.toMatchObject({ status: 'closed' })
+      expect(snapshot().data.layoutReadingProgress).toEqual({
+        pageNumber: 1,
+        verticalPercentage: 70
+      })
+      expect(screen.queryByTestId('pdfkit')).toBeNull()
+    }
+  )
 
   it.each([
     [false, false],
