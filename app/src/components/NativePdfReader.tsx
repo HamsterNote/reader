@@ -1876,7 +1876,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
           event.requestId === inFlight.current?.requestId
         ) {
           const restore = restoreAnchor.current
-          if (restore?.fallbackRequest === event.requestId) {
+          if (restore && restore.fallbackRequest === event.requestId) {
             const position = currentNativePosition()
             if (event.type === 'complete' && position)
               restore.positionKey = nativeProgressKey(position)
