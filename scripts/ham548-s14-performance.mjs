@@ -24,6 +24,7 @@ const CSV_COLUMNS = [
   'notes'
 ]
 const RENDERERS = ['web', 'native']
+const REPORT_SCALE = 100
 const SCROLL_COUNTS = [
   'cachePeakPages',
   'cachePeakPreviewCount',
@@ -198,6 +199,21 @@ function booleanField(value) {
   return undefined
 }
 
+function reportHundredths(value) {
+  return Math.round(value * REPORT_SCALE)
+}
+
+function improvesByAtLeastTwentyPercent(web, native) {
+  const baseline = reportHundredths(web)
+  const candidate = reportHundredths(native)
+  return (
+    baseline > 0 &&
+    Number.isSafeInteger(baseline) &&
+    Number.isSafeInteger(candidate) &&
+    BigInt(candidate) * 5n <= BigInt(baseline) * 4n
+  )
+}
+
 function validateMetadata(data, errors) {
   const missingMetadata = [
     'deviceModel',
@@ -229,6 +245,28 @@ function validateCold(runs, renderer, errors) {
     errors.push(`${renderer} 冷开记录含崩溃`)
 }
 
+function validateScrollRate(scroll, renderer, errors) {
+  const rate = number(scroll.pdfjsRenderCallsPerMinute)
+  if (!Number.isFinite(rate) || rate < 0) {
+    errors.push(`${renderer} 缺少有效的 pdfjsRenderCallsPerMinute`)
+    return
+  }
+  const calls = number(scroll.pdfjsPageRenderCalls)
+  const seconds = number(scroll.durationSeconds)
+  if (
+    !Number.isSafeInteger(calls) ||
+    calls < 0 ||
+    !Number.isFinite(seconds) ||
+    seconds < 60
+  )
+    return
+  const expected = reportHundredths((calls * 60) / seconds)
+  if (reportHundredths(rate) !== expected)
+    errors.push(
+      `${renderer} pdfjsRenderCallsPerMinute 与滚动时长及 render 调用数不一致（应为 ${expected / REPORT_SCALE}）`
+    )
+}
+
 function validateScroll(scrollRuns, renderer, errors) {
   if (scrollRuns.length !== 1) {
     errors.push(`${renderer} 需要一条滚动记录`)
@@ -247,11 +285,10 @@ function validateScroll(scrollRuns, renderer, errors) {
     errors.push(
       `${renderer} 滚动计数字段缺失或无效：${invalidCounts.join(', ')}`
     )
-  const rate = number(scroll.pdfjsRenderCallsPerMinute)
-  if (!Number.isFinite(rate) || rate < 0)
-    errors.push(`${renderer} 缺少有效的 pdfjsRenderCallsPerMinute`)
-  if (booleanField(scroll.continuousMemoryGrowth) === undefined)
-    errors.push(`${renderer} 缺少持续内存增长记录`)
+  validateScrollRate(scroll, renderer, errors)
+  const growth = booleanField(scroll.continuousMemoryGrowth)
+  if (growth === undefined) errors.push(`${renderer} 缺少持续内存增长记录`)
+  else if (growth) errors.push(`${renderer} 滚动记录显示持续内存增长`)
   if (booleanField(scroll.crashed) !== false)
     errors.push(`${renderer} 滚动记录含崩溃或缺少崩溃记录`)
 }
@@ -269,9 +306,10 @@ function validateThresholds([web, native], errors) {
   const nativePeak = number(native.scroll[0].peakResidentMb)
   if (nativePeak > webPeak)
     errors.push(`峰值内存门槛失败：native ${nativePeak}MB > web ${webPeak}MB`)
-  const timeImprovement = (webMedian - nativeMedian) / webMedian
-  const memoryImprovement = (webPeak - nativePeak) / webPeak
-  if (timeImprovement < 0.2 && memoryImprovement < 0.2)
+  if (
+    !improvesByAtLeastTwentyPercent(webMedian, nativeMedian) &&
+    !improvesByAtLeastTwentyPercent(webPeak, nativePeak)
+  )
     errors.push('改善门槛失败：首屏和峰值内存均未改善至少 20%')
 }
 

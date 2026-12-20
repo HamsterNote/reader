@@ -37,10 +37,10 @@
 
 ### 60 秒连续滚动
 
-| renderer | duration (s) | peak resident (MB) | cache peak pages | preview peak | texture bytes | PDF.js renders | memory growth | crash |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| Web/pdfjs | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
-| Native/PDFKit | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
+| renderer | duration (s) | peak resident (MB) | cache peak pages | preview peak | texture bytes | PDF.js renders | PDF.js renders/min | memory growth | crash |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Web/pdfjs | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
+| Native/PDFKit | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 | 待采集 |
 
 ## 本轮执行状态
 
@@ -61,18 +61,28 @@
 | 至少一项改善 ≥20% | 未采集 | 未采集 | 未验证 |
 | 总结 | — | — | 本轮真机数据未采集，性能门槛未验证 |
 
-原生首屏中位耗时和峰值内存都必须不劣于 Web 基线，且至少一项改善达到 20%。本轮没有真机原始数据，因此不能判定通过或失败，也不能填入性能数值。
+原生首屏中位耗时和峰值内存都必须不劣于 Web 基线，且至少一项改善达到 20%。改善率比较使用舍入到 0.01 ms / 0.01 MB 的中位数和峰值，非回归比较保留原始精度。任一 renderer 出现持续内存增长或崩溃，该组数据不能通过校验。本轮没有真机原始数据，因此不能判定通过或失败，也不能填入性能数值。
 
 ## 重跑步骤
 
 1. 修勾清理 Mac 磁盘，并接上、解锁、信任 iPhone。确认目标设备不再是 `Offline`，且 Xcode / Simulator 版本匹配。
 2. 检出 `ham-548/s14-perf` 经复核的采集代码。原采集代码提交为 `ca152833d834609f1cf84c6415f24d6970c96a00`，采集应使用包含返修的同一提交构建两份包。运行 `git rev-parse HEAD` 登记实际构建 SHA。核对 200 页 fixture 的 SHA256 与 `test/fixtures/native-pdf/hashes.json` 一致。
-3. 使用 `EXPO_PUBLIC_HAM548_PERF_CAPTURE=1 yarn host:ios:offline` 构建 Release 原生包。
-4. 使用同一 commit 和同一构建配置，再以 `EXPO_PUBLIC_HAM548_RENDERER=web EXPO_PUBLIC_HAM548_PERF_CAPTURE=1 yarn host:ios:offline` 构建 Release 旧 Web 对照包。
-5. 确认样本为 Layout 模式且从同一页面打开。原生和 Web 各做 1 次 Release 冷开冒烟。分别核对实际首个非空 PDF 屏幕帧、同钟进程启动点、设备日志辅助标记，以及两次实际启用的 renderer。原生确认 `renderer=pdfkit` 和 `documentOpened=true`，Web 确认 canvas 绘制后的 `paintCandidateAt`。每组保留 App Launch、屏幕帧时间戳和辅助标记。时间线、日志或 renderer 未核对齐全时返回 A1 证据，暂停正式轮次。
-6. 冒烟通过后运行 `node scripts/ham548-s14-performance.mjs plan`，按 Web、Native 交替顺序各完成 5 次冷开。每次终止应用后再启动，并保留同钟首帧证据。用 `record-cold --input ... --renderer web|native --run ... --order ... --processStartMs ... --firstPdfFrameMs ...` 录入每次实测值。
-7. 各做一次 60 秒连续滚动。点击「开始滚动取证」，收到起点 census 后开始滚动。连续滚满 60 秒后停止滚动并点击「结束滚动取证」。取具有同一 renderer、session、WebView `surfaceTimeOriginMs` 和请求编号前缀的 `-start` / `-end` 两行。结束 `sampledAtMs` 减开始值应至少为 60000 ms，计数差 `end.pageCanvasRenders - start.pageCanvasRenders` 即区间 PDF.js 页面队列计数，按实际区间换算每分钟次数。页缓存、预览、纹理、临时文件释放、崩溃与持续增长分别保留原始证据。按既有 S02/S08 口径核对功能守门，采集 Time Profiler、Allocations 与每秒常驻内存。
-8. 用 `record-scroll --input ... --renderer web|native --duration ... --peakResidentMb ...` 写入实际时长和峰值，并传入 `--cachePeakPages`、`--cachePeakPreviewCount`、`--cachePeakTextureBytes`、`--temporaryPreviewFilesAfterClose`、`--pdfjsPageRenderCalls`、`--pdfjsRenderCallsPerMinute`、`--continuousMemoryGrowth` 和 `--crashed`。两条录入命令均可加 `--csv docs/ham268-s14-performance-data.csv` 同步导出冷开和滚动记录。运行 `node scripts/ham548-s14-performance.mjs validate --input docs/ham268-s14-performance-data.json` 校验原始值及门槛。
+3. 使用 `EXPO_PUBLIC_HAM548_PERF_CAPTURE=1 yarn host:ios:offline --device` 构建真机 Release 原生包，确认当前 shell 未设置 `EXPO_PUBLIC_HAM548_RENDERER`。从 Xcode 构建产物目录复制签名后的 `.app`，保存为 `S14-Native.app`，再开始下一次构建。
+4. 使用同一 commit 和签名配置，以 `EXPO_PUBLIC_HAM548_RENDERER=web EXPO_PUBLIC_HAM548_PERF_CAPTURE=1 yarn host:ios:offline --device` 构建 Release 旧 Web 对照包。复制签名后的 `.app` 并另存为 `S14-Web.app`。核对两份产物 `Info.plist` 中的 `CFBundleIdentifier` 同为 `com.hamsternote.reader`。
+5. 计时前通过书库导入 fixture 一次，将它设为 Layout 模式并停在同一预定页和偏移，退出阅读器以保存位置。从应用数据容器的 `Documents/reader-host/reader.host.v1.index.json` 取得候选 ID，并用同目录下 `reader.host.v1.doc.<fileId>.json` 的 `fileName` / `cachedUri` 核对 fixture，记录其 `fileId`。后续轮次均复用这份已导入文件。若试跑或上一轮移动了阅读位置，先在计时外恢复到该页和偏移并保存，再终止进程。
+6. 冒烟与正式轮次使用相同方式原位切换变体。每轮根据顺序将 `app_path` 设为对应已保存的 `.app` 路径，执行以下安装命令，保留 `com.hamsternote.reader` 的应用容器。安装后检查前一进程已结束，必要时用 `xcrun devicectl device process terminate --device "$device_id" --pid "$previous_pid"` 终止。启动 App Launch 与屏幕帧采集后，以同一个 URL 直接冷开 fixture，避免计入人工点书的等待。用进程启动事件和 PID 确认本轮启动了新进程。`device_id` 取自 `xcrun devicectl list devices`，启动参数以采集 Mac 上的 `xcrun devicectl device process launch --help` 核对。
+
+   ```sh
+   xcrun devicectl device install app --device "$device_id" "$app_path"
+   xcrun devicectl device process launch --device "$device_id" \
+     --terminate-existing --payload-url "hamsterreader://open?fileId=${fixture_id}&layout=single" \
+     com.hamsternote.reader
+   ```
+
+7. 原生和 Web 各做 1 次 Release 冷开冒烟。分别核对实际首个非空 PDF 屏幕帧、同钟进程启动点、设备日志辅助标记，以及两次实际启用的 renderer。原生确认 `renderer=pdfkit` 和 `documentOpened=true`，Web 确认 canvas 绘制后的 `paintCandidateAt`。每组保留 App Launch、屏幕帧时间戳和辅助标记。时间线、日志或 renderer 未核对齐全时返回 A1 证据，暂停正式轮次。
+8. 冒烟通过后运行 `node scripts/ham548-s14-performance.mjs plan`，按 Web、Native 交替顺序各完成 5 次冷开。每轮原位安装、终止进程、启动采集后用相同 URL 冷开，并保留同钟首帧证据。用 `record-cold --input ... --renderer web|native --run ... --order ... --processStartMs ... --firstPdfFrameMs ...` 录入每次实测值。
+9. 各做一次 60 秒连续滚动。点击「开始滚动取证」，收到起点 census 后开始滚动。连续滚满 60 秒后停止滚动并点击「结束滚动取证」。取具有同一 renderer、session、WebView `surfaceTimeOriginMs` 和请求编号前缀的 `-start` / `-end` 两行。结束 `sampledAtMs` 减开始值应至少为 60000 ms，计数差 `end.pageCanvasRenders - start.pageCanvasRenders` 即区间 PDF.js 页面队列计数。每分钟次数按 `计数差 × 60 ÷ 实际区间秒数` 计算，报告保留两位小数。页缓存、预览、纹理、临时文件释放、崩溃与持续增长分别保留原始证据。按既有 S02/S08 口径核对功能守门，采集 Time Profiler、Allocations 与每秒常驻内存。
+10. 用 `record-scroll --input ... --renderer web|native --duration ... --peakResidentMb ...` 写入实际时长和峰值，并传入 `--cachePeakPages`、`--cachePeakPreviewCount`、`--cachePeakTextureBytes`、`--temporaryPreviewFilesAfterClose`、`--pdfjsPageRenderCalls`、`--pdfjsRenderCallsPerMinute`、`--continuousMemoryGrowth` 和 `--crashed`。两条录入命令均可加 `--csv docs/ham268-s14-performance-data.csv` 同步导出冷开和滚动记录。运行 `node scripts/ham548-s14-performance.mjs validate --input docs/ham268-s14-performance-data.json` 校验原始值及门槛。
 
 ## 证据清单
 

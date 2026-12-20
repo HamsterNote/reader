@@ -46,7 +46,7 @@ function dataset() {
       temporaryPreviewFilesAfterClose: 0,
       pdfjsPageRenderCalls: 0,
       pdfjsRenderCallsPerMinute: 0,
-      continuousMemoryGrowth: false,
+      continuousMemoryGrowth: false as boolean | string,
       crashed: false
     }))
   }
@@ -63,6 +63,45 @@ describe('S14 data gate', () => {
   it('accepts complete device timeline data with exactly 20% improvement', () => {
     expect(validate(dataset())).toMatchObject({ status: 0, stderr: '' })
   })
+
+  it.each([
+    { native: 80.08, status: 0 },
+    { native: 80.09, status: 1 }
+  ])(
+    'checks median first-screen improvement 100.1 → $native ms',
+    ({ native, status }) => {
+      const data = dataset()
+      for (const run of data.coldStarts) {
+        const time = run.renderer === 'web' ? 100.1 : native
+        run.firstVisibleMs = time
+        run.firstPdfFrameMs = run.processStartMs + time
+      }
+      expect(validate(data)).toMatchObject({
+        status,
+        stderr: status === 0 ? '' : expect.stringContaining('改善门槛失败')
+      })
+    }
+  )
+
+  it.each([
+    { native: 80.08, status: 0 },
+    { native: 80.09, status: 1 }
+  ])(
+    'checks peak memory improvement 100.1 → $native MB',
+    ({ native, status }) => {
+      const data = dataset()
+      for (const run of data.coldStarts) {
+        run.firstVisibleMs = 100
+        run.firstPdfFrameMs = run.processStartMs + 100
+      }
+      data.scrollRuns[0]!.peakResidentMb = 100.1
+      data.scrollRuns[1]!.peakResidentMb = native
+      expect(validate(data)).toMatchObject({
+        status,
+        stderr: status === 0 ? '' : expect.stringContaining('改善门槛失败')
+      })
+    }
+  )
 
   it('rejects equal first-frame times with missing native memory', () => {
     const data = dataset()
@@ -114,6 +153,42 @@ describe('S14 data gate', () => {
       status: 1,
       stderr: expect.stringContaining('崩溃')
     })
+  })
+
+  it.each([
+    { runIndex: 1, renderer: 'native', growth: true },
+    { runIndex: 0, renderer: 'web', growth: 'true' }
+  ])(
+    'rejects sustained memory growth in $renderer despite 20% improvement',
+    ({ runIndex, renderer, growth }) => {
+      const data = dataset()
+      data.scrollRuns[runIndex]!.continuousMemoryGrowth = growth
+      expect(validate(data)).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining(`${renderer} 滚动记录显示持续内存增长`)
+      })
+    }
+  )
+
+  it('rejects a reported zero render rate after 42 calls in 60 seconds', () => {
+    const data = dataset()
+    data.scrollRuns[0]!.pdfjsPageRenderCalls = 42
+    expect(validate(data)).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining(
+        'pdfjsRenderCallsPerMinute 与滚动时长及 render 调用数不一致'
+      )
+    })
+  })
+
+  it('accepts a render rate rounded to two decimals for the actual duration', () => {
+    const data = dataset()
+    Object.assign(data.scrollRuns[0]!, {
+      durationSeconds: 61,
+      pdfjsPageRenderCalls: 42,
+      pdfjsRenderCallsPerMinute: 41.31
+    })
+    expect(validate(data)).toMatchObject({ status: 0, stderr: '' })
   })
 
   it('rejects a number that disagrees with its device frame timestamps', () => {
