@@ -61,9 +61,9 @@ import { NativePdfSession } from '../../../src/nativePdf/session'
 import { NativePdfControls } from './NativePdfControls'
 import {
   logNativePdfDiagnostic,
-  nativePdfPerformanceEnabled,
-  nativePdfProcessStartAt
+  s14CaptureEnabled
 } from '../../../src/nativePdf/diagnostics'
+import { logS14Census } from '../nativePdf/s14Capture'
 import { NativeCanonicalDelivery } from '../../../src/nativePdf/canonicalDelivery'
 import { nativeSelectionConfiguration } from '../../../src/nativePdf/selection'
 import { reduceNativeMenu } from '../../../src/nativePdf/menuOwnership'
@@ -312,12 +312,13 @@ function logSurfaceDiagnostic(
     typeof m.payload === 'object' && m.payload !== null
       ? (m.payload as Record<string, unknown>)
       : {}
-  if (event === 'page-render-census')
+  if (event === 'page-render-census') {
+    logS14Census('pdfkit', identity.sessionId, payload)
     logNativePdfDiagnostic('reader-pdf-page-render-census', {
       ...identity,
       ...payload
     })
-  else
+  } else
     logNativePdfDiagnostic('reader-pdf-surface', {
       ...identity,
       event,
@@ -676,7 +677,7 @@ const recognizeWithVision =
 const visionProvider = recognizeWithVision
   ? createOcrPageProvider(recognizeWithVision)
   : undefined
-const nativePdfSelectionConfiguration = nativePdfPerformanceEnabled()
+const nativePdfSelectionConfiguration = s14CaptureEnabled
   ? { ...nativeSelectionConfiguration, performanceDiagnostics: 1 }
   : nativeSelectionConfiguration
 
@@ -1456,9 +1457,9 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     useImperativeHandle(ref, () => ({
       setRenderMode: (mode) =>
         persist((snapshot) => withNativeRenderMode(snapshot.data, mode)),
-      requestPageRenderCensus: () => {
+      requestPageRenderCensus: (requestId) => {
         if (!web.current || webDisposed.current) return
-        post({ type: 'census-request' })
+        post({ type: 'census-request', requestId })
       },
       debugHoldNextSave: (holdMs: number) => debugHoldSave(holdMs),
       close: async (options?: { retry?: boolean }) => {
@@ -1668,20 +1669,6 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
           pageCount: event.pageCount,
           ...identity
         })
-      if (event.type === 'displayed') {
-        const firstPixelAt =
-          typeof event.firstPixelAt === 'number'
-            ? event.firstPixelAt
-            : Date.now()
-        logNativePdfDiagnostic('reader-pdf-first-pixel', {
-          renderer: 'pdfkit',
-          firstPixelAt,
-          processStartAt: nativePdfProcessStartAt(),
-          firstPixelAfterProcessMs: firstPixelAt - nativePdfProcessStartAt(),
-          pageNumber: event.pageNumber,
-          ...identity
-        })
-      }
     }
     // This handler is the single native event reducer; keep its ordering explicit.
     // eslint-disable-next-line sonarjs/cognitive-complexity

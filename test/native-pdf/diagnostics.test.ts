@@ -59,7 +59,7 @@ describe('native PDF diagnostics', () => {
     expect(open).toContain('documentOpened=false')
   })
 
-  it('routes Swift logging through the default-off diagnostic switch', () => {
+  it('keeps Release logging opt-in and captures the switch per tiled page', () => {
     const source = readFileSync(
       resolve(
         __dirname,
@@ -70,10 +70,15 @@ describe('native PDF diagnostics', () => {
     const helperEnd = source.indexOf('public class ReaderPdfModule')
     const helper = source.slice(0, helperEnd)
     const callers = source.slice(helperEnd)
-    expect(helper).toContain('static var enabled = false')
-    expect(helper).toContain('#if DEBUG')
+    expect(helper).not.toMatch(/static var enabled\b/)
+    expect(helper).toMatch(/#if DEBUG\s+return true\s+#else\s+return enabled/)
     expect(helper.match(/NSLog\(/g)).toHaveLength(2)
     expect(callers).not.toContain('NSLog(')
-    expect(callers).toContain('ReaderPdfDiagnostics.log(')
+    expect(callers).toContain('configuration["performanceDiagnostics"] == 1')
+    expect(callers).toContain('private let diagnosticsEnabled: Bool')
+    expect(callers).toContain('diagnosticsEnabled: diagnosticsEnabled')
+    expect(callers).toContain(
+      'ReaderPdfDiagnostics.log(message(), enabled: diagnosticsEnabled)'
+    )
   })
 })

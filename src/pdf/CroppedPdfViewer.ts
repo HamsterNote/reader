@@ -3,6 +3,7 @@ import {
   instrumentPdfRenderCensus,
   restrictPdfRenderingQueue
 } from './pdfRenderingQueue'
+import { observeFirstPdfPaint, visiblePdfCanvas } from './pageRenderCensus'
 import type { ReaderPageEdgeCrop } from '../types/readerData'
 import {
   getPageCropGeometry,
@@ -18,6 +19,52 @@ type CropLayout = {
   crop: () => ReaderPageEdgeCrop | undefined
   pages: () => readonly number[]
   topInset?: () => number
+}
+
+type PageRenderEvent = {
+  pageNumber: number
+  source: unknown
+  cssTransform?: boolean
+  isDetailView?: boolean
+  error?: unknown
+}
+type VisiblePage = {
+  id: number
+  visibleArea?: { minX: number; minY: number; maxX: number; maxY: number }
+}
+
+function installPdfPaintReporter(
+  viewer: CroppedPdfViewer,
+  eventBus: ConstructorParameters<typeof PDFViewer>[0]['eventBus'],
+  report: (pageNumber: number) => void
+) {
+  const observer = observeFirstPdfPaint((pageNumber) => {
+    const view = viewer.getPageView(pageNumber - 1)
+    const pageElement = view?.div as HTMLElement | undefined
+    const canvas = pageElement?.querySelector<HTMLCanvasElement>(
+      '.canvasWrapper canvas'
+    )
+    const { views } = viewer._getVisiblePages() as { views: VisiblePage[] }
+    const visible = views.find((entry) => entry.id === pageNumber)
+    if (!pageElement || !canvas || !visible) return undefined
+    const page = pageElement.getBoundingClientRect()
+    const area = visible.visibleArea
+    const viewport = area
+      ? {
+          left: page.left + area.minX,
+          top: page.top + area.minY,
+          right: page.left + area.maxX,
+          bottom: page.top + area.maxY
+        }
+      : viewer.container.getBoundingClientRect()
+    return visiblePdfCanvas(canvas, viewport)
+  }, report)
+  eventBus.on('pagerendered', (event: PageRenderEvent) => {
+    if (event.cssTransform || event.isDetailView || event.error) return
+    if (viewer.getPageView(event.pageNumber - 1) !== event.source) return
+    observer.rendered(event.pageNumber)
+  })
+  eventBus.on('pagesdestroy', observer.reset)
 }
 
 export function isTopAlignedXyzDestination(dest: unknown): dest is unknown[] {
@@ -124,6 +171,8 @@ export class CroppedPdfViewer extends PDFViewer {
     private readonly cropLayout?: CropLayout
   ) {
     super(options)
+    const report = window.__READER_S14_PDF_PAINT__
+    if (report) installPdfPaintReporter(this, options.eventBus, report)
     if (this.renderingQueue) {
       if (cropLayout)
         restrictPdfRenderingQueue(this.renderingQueue, cropLayout.pages)

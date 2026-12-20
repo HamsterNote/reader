@@ -4,10 +4,13 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const CSV_COLUMNS = [
+  'recordType',
   'renderer',
   'run',
   'launchOrder',
   'firstVisibleMs',
+  'processStartMs',
+  'firstPdfFrameMs',
   'peakResidentMb',
   'cachePeakPages',
   'cachePeakPreviewCount',
@@ -19,6 +22,14 @@ const CSV_COLUMNS = [
   'crashed',
   'scrollDurationSeconds',
   'notes'
+]
+const RENDERERS = ['web', 'native']
+const SCROLL_COUNTS = [
+  'cachePeakPages',
+  'cachePeakPreviewCount',
+  'cachePeakTextureBytes',
+  'temporaryPreviewFilesAfterClose',
+  'pdfjsPageRenderCalls'
 ]
 
 function parseArgs(argv) {
@@ -73,17 +84,16 @@ function csvCell(value) {
   return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-function rows(data) {
-  return data.coldStarts.map((run) =>
-    CSV_COLUMNS.map((column) => csvCell(run[column])).join(',')
-  )
-}
-
 function writeCsv(path, data) {
-  writeFileSync(
-    resolve(path),
-    `${CSV_COLUMNS.join(',')}\n${rows(data).join('\n')}\n`
-  )
+  const rows = [
+    ...data.coldStarts.map((run) => ({ ...run, recordType: 'cold' })),
+    ...data.scrollRuns.map((run) => ({
+      ...run,
+      recordType: 'scroll',
+      scrollDurationSeconds: run.durationSeconds
+    }))
+  ].map((run) => CSV_COLUMNS.map((column) => csvCell(run[column])).join(','))
+  writeFileSync(resolve(path), [CSV_COLUMNS.join(','), ...rows, ''].join('\n'))
 }
 
 function printPlan() {
@@ -105,7 +115,7 @@ function recordCold(args) {
   const renderer = required(args, 'renderer')
   const run = Number(required(args, 'run'))
   if (
-    !['web', 'native'].includes(renderer) ||
+    !RENDERERS.includes(renderer) ||
     !Number.isInteger(run) ||
     run < 1 ||
     run > 5
@@ -113,10 +123,11 @@ function recordCold(args) {
     throw new Error('--renderer 必须是 web/native，--run 必须是 1 到 5')
   const data = readData(path)
   const entry = { renderer, run, launchOrder: Number(args.order ?? 0) }
-  for (const column of CSV_COLUMNS.slice(3, -1)) {
+  for (const column of CSV_COLUMNS.slice(4)) {
     if (args[column] !== undefined) entry[column] = args[column]
   }
-  entry.notes = args.notes ?? ''
+  const elapsed = number(entry.firstPdfFrameMs) - number(entry.processStartMs)
+  if (Number.isFinite(elapsed)) entry.firstVisibleMs = elapsed
   data.coldStarts = data.coldStarts.filter(
     (item) => !(item.renderer === renderer && item.run === run)
   )
@@ -129,7 +140,7 @@ function recordCold(args) {
 function recordScroll(args) {
   const path = required(args, 'input')
   const renderer = required(args, 'renderer')
-  if (!['web', 'native'].includes(renderer))
+  if (!RENDERERS.includes(renderer))
     throw new Error('--renderer 必须是 web/native')
   const data = readData(path)
   const entry = {
@@ -157,6 +168,36 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)]
 }
 
+function number(value) {
+  if (typeof value === 'number') return value
+  if (typeof value === 'string' && value.trim() !== '') return Number(value)
+  return NaN
+}
+
+function positive(value) {
+  const result = number(value)
+  return Number.isFinite(result) && result > 0
+}
+
+function validFrameTimes(run) {
+  const start = number(run.processStartMs)
+  const end = number(run.firstPdfFrameMs)
+  const elapsed = number(run.firstVisibleMs)
+  return (
+    Number.isFinite(start) &&
+    start >= 0 &&
+    Number.isFinite(end) &&
+    end > start &&
+    Math.abs(end - start - elapsed) < 0.001
+  )
+}
+
+function booleanField(value) {
+  if (value === true || value === 'true') return true
+  if (value === false || value === 'false') return false
+  return undefined
+}
+
 function validateMetadata(data, errors) {
   const missingMetadata = [
     'deviceModel',
@@ -164,69 +205,99 @@ function validateMetadata(data, errors) {
     'fileSha256',
     'buildConfiguration',
     'commit'
-  ].filter((key) => !data.metadata[key])
+  ].filter(
+    (key) =>
+      typeof data.metadata?.[key] !== 'string' || !data.metadata[key].trim()
+  )
   if (missingMetadata.length)
     errors.push(`同条件元数据缺失：${missingMetadata.join(', ')}`)
-  if (data.metadata.buildConfiguration !== 'Release')
+  if (data.metadata?.buildConfiguration !== 'Release')
     errors.push('buildConfiguration 必须是 Release')
 }
 
-function validateRendererData(data, renderer, errors) {
-  const runs = data.coldStarts.filter((item) => item.renderer === renderer)
-  if (runs.length !== 5)
-    errors.push(`${renderer} 需要 5 次 cold，当前 ${runs.length} 次`)
-  if (
-    runs.some(
-      (item) =>
-        typeof Number(item.firstVisibleMs) !== 'number' ||
-        !Number.isFinite(Number(item.firstVisibleMs))
+function validateCold(runs, renderer, errors) {
+  const order = runs.map((run) => number(run.run)).sort((a, b) => a - b)
+  if (order.join(',') !== '1,2,3,4,5')
+    errors.push(`${renderer} 需要各一条冷开 run 1–5`)
+  if (runs.some((run) => !positive(run.firstVisibleMs)))
+    errors.push(`${renderer} 首屏耗时 firstVisibleMs 必须为有限正数`)
+  if (runs.some((run) => !validFrameTimes(run)))
+    errors.push(
+      `${renderer} 首屏耗时必须对应同条设备时间线的进程启动和 PDF 可见帧`
     )
-  )
-    errors.push(`${renderer} cold 数据缺少 firstVisibleMs`)
-  const scroll = data.scrollRuns.find((item) => item.renderer === renderer)
-  if (!scroll || Number(scroll.durationSeconds) < 60)
-    errors.push(`${renderer} 需要至少 60 秒滚动数据`)
+  if (runs.some((run) => booleanField(run.crashed) === true))
+    errors.push(`${renderer} 冷开记录含崩溃`)
 }
 
-function validateThresholds(data, errors) {
-  const valuesFor = (renderer) =>
-    data.coldStarts
-      .filter((item) => item.renderer === renderer)
-      .map((item) => Number(item.firstVisibleMs))
-  const web = valuesFor('web')
-  const native = valuesFor('native')
-  if (web.length === 5 && native.length === 5) {
-    const webMedian = median(web)
-    const nativeMedian = median(native)
-    if (nativeMedian > webMedian)
-      errors.push(
-        `首屏门槛失败：native 中位数 ${nativeMedian}ms > web ${webMedian}ms`
-      )
+function validateScroll(scrollRuns, renderer, errors) {
+  if (scrollRuns.length !== 1) {
+    errors.push(`${renderer} 需要一条滚动记录`)
+    return
   }
-  const webScroll = data.scrollRuns.find((item) => item.renderer === 'web')
-  const nativeScroll = data.scrollRuns.find(
-    (item) => item.renderer === 'native'
+  const [scroll] = scrollRuns
+  if (!positive(scroll.durationSeconds) || number(scroll.durationSeconds) < 60)
+    errors.push(`${renderer} 滚动时长 durationSeconds 必须为有限数且至少 60 秒`)
+  if (!positive(scroll.peakResidentMb))
+    errors.push(`${renderer} 峰值内存 peakResidentMb 必须为有限正数`)
+  const invalidCounts = SCROLL_COUNTS.filter((key) => {
+    const count = number(scroll[key])
+    return !Number.isSafeInteger(count) || count < 0
+  })
+  if (invalidCounts.length)
+    errors.push(
+      `${renderer} 滚动计数字段缺失或无效：${invalidCounts.join(', ')}`
+    )
+  const rate = number(scroll.pdfjsRenderCallsPerMinute)
+  if (!Number.isFinite(rate) || rate < 0)
+    errors.push(`${renderer} 缺少有效的 pdfjsRenderCallsPerMinute`)
+  if (booleanField(scroll.continuousMemoryGrowth) === undefined)
+    errors.push(`${renderer} 缺少持续内存增长记录`)
+  if (booleanField(scroll.crashed) !== false)
+    errors.push(`${renderer} 滚动记录含崩溃或缺少崩溃记录`)
+}
+
+function validateThresholds([web, native], errors) {
+  const webMedian = median(web.cold.map((run) => number(run.firstVisibleMs)))
+  const nativeMedian = median(
+    native.cold.map((run) => number(run.firstVisibleMs))
   )
-  if (!webScroll || !nativeScroll) return
-  const webPeak = Number(webScroll.peakResidentMb)
-  const nativePeak = Number(nativeScroll.peakResidentMb)
-  if (!Number.isFinite(webPeak) || !Number.isFinite(nativePeak)) return
+  if (nativeMedian > webMedian)
+    errors.push(
+      `首屏门槛失败：native 中位数 ${nativeMedian}ms > web ${webMedian}ms`
+    )
+  const webPeak = number(web.scroll[0].peakResidentMb)
+  const nativePeak = number(native.scroll[0].peakResidentMb)
   if (nativePeak > webPeak)
     errors.push(`峰值内存门槛失败：native ${nativePeak}MB > web ${webPeak}MB`)
-  const timeImprovement = (median(web) - median(native)) / median(web)
+  const timeImprovement = (webMedian - nativeMedian) / webMedian
   const memoryImprovement = (webPeak - nativePeak) / webPeak
   if (timeImprovement < 0.2 && memoryImprovement < 0.2)
     errors.push('改善门槛失败：首屏和峰值内存均未改善至少 20%')
 }
 
+function groupRuns(runs, renderer, errors, field) {
+  if (
+    !Array.isArray(runs) ||
+    runs.some((run) => !RENDERERS.includes(run?.renderer))
+  ) {
+    errors.push(`数据表 ${field} 需要 web/native 记录数组`)
+    return []
+  }
+  return runs.filter((run) => run.renderer === renderer)
+}
+
 function validate(args) {
   const data = readData(required(args, 'input'))
   const errors = []
-  validateMetadata(data, errors)
-  for (const renderer of ['web', 'native']) {
-    validateRendererData(data, renderer, errors)
-  }
-  validateThresholds(data, errors)
+  validateMetadata(data ?? {}, errors)
+  const groups = RENDERERS.map((renderer) => {
+    const cold = groupRuns(data?.coldStarts, renderer, errors, 'coldStarts')
+    const scroll = groupRuns(data?.scrollRuns, renderer, errors, 'scrollRuns')
+    validateCold(cold, renderer, errors)
+    validateScroll(scroll, renderer, errors)
+    return { cold, scroll }
+  })
+  if (errors.length === 0) validateThresholds(groups, errors)
   if (errors.length) {
     console.error(errors.join('\n'))
     process.exitCode = 1

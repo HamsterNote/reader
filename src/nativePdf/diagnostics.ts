@@ -3,28 +3,13 @@ const diagnosticsGlobals = globalThis as typeof globalThis & {
   __READER_NATIVE_PDF_DIAGNOSTICS__?: boolean
 }
 
-const processStartAt = (() => {
-  const timeOrigin = globalThis.performance?.timeOrigin
-  return typeof timeOrigin === 'number' && Number.isFinite(timeOrigin)
-    ? timeOrigin
-    : Date.now()
-})()
-
-function releasePerformanceCaptureEnabled(): boolean {
-  return (
-    typeof process !== 'undefined' &&
-    process.env?.EXPO_PUBLIC_HAM548_PERF_CAPTURE === '1'
-  )
-}
+// Expo requires dot notation to inline this value into the Release bundle.
+export const s14CaptureEnabled =
+  typeof process !== 'undefined' &&
+  process.env.EXPO_PUBLIC_HAM548_PERF_CAPTURE === '1'
 
 export function nativePdfPerformanceEnabled(): boolean {
-  return (
-    diagnosticsGlobals.__DEV__ === true || releasePerformanceCaptureEnabled()
-  )
-}
-
-export function nativePdfProcessStartAt(): number {
-  return processStartAt
+  return diagnosticsGlobals.__DEV__ === true || s14CaptureEnabled
 }
 
 const SENSITIVE_KEYS = new Set([
@@ -66,18 +51,5 @@ export function logNativePdfDiagnostic(
     diagnosticsGlobals.__READER_NATIVE_PDF_DIAGNOSTICS__ !== true
   )
     return
-  const enriched =
-    message === 'reader-pdf-page-render-census' &&
-    typeof payload === 'object' &&
-    payload !== null &&
-    typeof (payload as Record<string, unknown>).firstRenderAt === 'number'
-      ? {
-          ...(payload as Record<string, unknown>),
-          processStartAt,
-          firstPixelAfterProcessMs:
-            Number((payload as Record<string, unknown>).firstRenderAt) -
-            processStartAt
-        }
-      : payload
-  console.info(message, sanitize(enriched, new WeakSet()))
+  console.info(message, sanitize(payload, new WeakSet()))
 }

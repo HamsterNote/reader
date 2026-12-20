@@ -9,6 +9,7 @@ type NativeOcrModule = {
 }
 export const readerPdfModule = requireOptionalNativeModule<
   NativeOcrModule & {
+    logS14Capture?: (message: string) => void
     capabilities: () => {
       nativeLayout: boolean
       thumbnails: boolean

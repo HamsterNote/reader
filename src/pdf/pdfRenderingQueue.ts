@@ -65,13 +65,16 @@ export function restrictPdfRenderingQueue(
 
 /**
  * HAM-278 组 1：统计 PDF.js 页面画布真正渲染的次数。
- * 在 `renderView` 之后计数，只有返回 true（确实提交渲染）才 +1；不改变行为。
+ * PDF.js 5.4 calls draw() only for INITIAL. A successful RUNNING or PAUSED
+ * submission keeps or resumes the existing draw and must not count twice.
  */
 export function instrumentPdfRenderCensus(queue: PDFRenderingQueue): void {
   const renderView = queue.renderView.bind(queue)
+  const initialRenderingState = 0
   queue.renderView = (view) => {
+    const startsDraw = view.renderingState === initialRenderingState
     const rendered = renderView(view)
-    if (rendered) recordPageCanvasRender((view as PageView).id)
+    if (startsDraw && rendered) recordPageCanvasRender((view as PageView).id)
     return rendered
   }
 }

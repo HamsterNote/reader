@@ -41,8 +41,9 @@ import { PdfHandoffCoordinator } from '../../../src/nativePdf/handoff'
 import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
 import {
   logNativePdfDiagnostic,
-  nativePdfPerformanceEnabled
+  s14CaptureEnabled
 } from '../../../src/nativePdf/diagnostics'
+import { useS14ScrollCapture } from '../nativePdf/s14Capture'
 import { readerDataFromNativeSnapshot } from '../../../src/nativePdf/hostProgress'
 import {
   isLocalIosPdf,
@@ -107,6 +108,15 @@ type ReaderScreenSessionProps = ReaderScreenProps & {
     ((external?: boolean) => Promise<BridgeCloseResult>) | null
   >
   readonly actionsRef: React.RefObject<ReaderScreenActions | null>
+}
+
+function S14ScrollControl({ request }: { request: (id: string) => void }) {
+  const capture = useS14ScrollCapture(request)
+  return (
+    <Pressable accessibilityRole='button' onPress={capture.toggle}>
+      <Text>{capture.active ? '结束滚动取证' : '开始滚动取证'}</Text>
+    </Pressable>
+  )
 }
 
 function identityFor(
@@ -354,17 +364,6 @@ function ReaderScreenSession({
     if (nativePdf) nativeRef.current?.requestPageRenderCensus?.()
     else webRef.current?.requestPageRenderCensus?.()
   }, [debugCensusToken, nativePdf, nativeIdentity, webIdentity, webMounted])
-
-  // Release S14 capture has no UI dependency. The WebView keeps the first
-  // render timestamp internally, so a few low-frequency census requests are
-  // enough to retrieve it without changing the normal rendering path.
-  useEffect(() => {
-    if (!nativePdfPerformanceEnabled() || nativePdf || !webMounted) return
-    const timers = [250, 750, 1500, 3000].map((delay) =>
-      setTimeout(() => webRef.current?.requestPageRenderCensus?.(), delay)
-    )
-    return () => timers.forEach((timer) => clearTimeout(timer))
-  }, [nativePdf, webMounted, webIdentity.sessionId])
 
   // 设备取证：制造可控的「待确认写入」窗口，供换源时观察 drain 包住 confirmed。
   const lastHoldToken = useRef(debugHoldSaveToken)
@@ -812,6 +811,17 @@ function ReaderScreenSession({
             ? ` · 旧数据 v${record.legacyImport.version}`
             : ''}
         </Text>
+        {s14CaptureEnabled && staged && isLocalIosPdf(Platform.OS, record) ? (
+          <S14ScrollControl
+            key={(nativePdf ? nativeIdentity : webIdentity).sessionId}
+            request={(id) =>
+              (nativePdf
+                ? nativeRef
+                : webRef
+              ).current?.requestPageRenderCensus?.(id)
+            }
+          />
+        ) : null}
         {importing ? (
           <View style={styles.importProgress}>
             <ActivityIndicator

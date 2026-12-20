@@ -138,11 +138,14 @@ export function startNativePdfSurface(
   ): void => send({ type: 'diagnostic', event, payload })
   let webReadySent = false
   /** HAM-278 组 1：PDF.js 页面画布渲染计数（原生路径应为 0）。 */
-  function reportPageRenderCensus(reason: string): void {
+  function reportPageRenderCensus(reason: string, requestId?: string): void {
     const census = pageRenderCensus()
     const viewer = document.querySelector('.pdfViewer')
     surfaceDiagnostic('page-render-census', {
       reason,
+      requestId,
+      sampledAtMs: performance.now(),
+      surfaceTimeOriginMs: performance.timeOrigin,
       pageCanvasRenders: census.pageCanvasRenders,
       pages: census.pages,
       lastRenderAt: census.lastRenderAt,
@@ -626,6 +629,7 @@ export function startNativePdfSurface(
     let message: {
       identity?: PdfIdentity
       type?: string
+      requestId?: string
       event?: PdfEvent
       canonicalPages?: PdfCanonicalPage[]
       canonicalPage?: PdfCanonicalPage
@@ -727,7 +731,10 @@ export function startNativePdfSurface(
       return
     }
     if (message.type === 'census-request') {
-      reportPageRenderCensus('requested')
+      reportPageRenderCensus(
+        'requested',
+        typeof message.requestId === 'string' ? message.requestId : undefined
+      )
       return
     }
     if (message.type === 'nativeSelection') {
