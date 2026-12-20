@@ -865,6 +865,7 @@ describe('same-pane renderer handoff preserves V5 data and in-memory history', (
       }
     ]
     const initial = {
+      ...restoreReaderSnapshot(document.snapshot.data),
       data: { renderMode: 'text' as const, ranges: [range, other] },
       comments: thread
     }
