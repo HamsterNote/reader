@@ -1,9 +1,14 @@
 import type {
   ReaderPagePositionBookmark,
-  ReaderData
+  ReaderData,
+  ReaderTextReadingProgress
 } from '../types/readerData'
 import type { IntermediateText } from '@hamster-note/types'
-import type { PdfGeometry } from './contracts'
+import type { PdfCanonicalPage, PdfGeometry } from './contracts'
+import {
+  normalizeTextProgress,
+  resolveReadingProgress
+} from '../readingProgress'
 
 export const MAX_NATIVE_OCR_PAGES = 32
 export const MAX_NATIVE_OCR_BYTES = 512 * 1024
@@ -84,12 +89,93 @@ export function withNativeLayoutProgress(
 /** User-selected mode uses the existing shared optional field. */
 export function withNativeRenderMode(
   snapshotData: unknown,
-  renderMode: 'layout' | 'text'
+  renderMode: 'layout' | 'text',
+  textReadingProgress?: ReaderTextReadingProgress
 ): Record<string, unknown> {
   const snapshot = record(snapshotData)
   return {
     ...snapshot,
-    readerData: { ...record(snapshot.readerData), renderMode }
+    readerData: {
+      ...record(snapshot.readerData),
+      renderMode,
+      ...(textReadingProgress && { textReadingProgress })
+    }
+  }
+}
+
+/** Intersect canonical glyphs with the cropped PDFKit viewport in page space. */
+export function nativeTextHandoffProgress(
+  position: ReaderPagePositionBookmark,
+  visible: readonly PdfGeometry[],
+  pages: ReadonlyMap<number, PdfCanonicalPage>,
+  viewport: { width: number; height: number }
+): ReaderTextReadingProgress {
+  for (const geometry of visible) {
+    const page = pages.get(geometry.pageNumber)
+    if (!page) continue
+    const [sx, , , sy, x, y] = geometry.pageToViewport
+    const { width, height, crop } = geometry
+    const left = Math.max(width * (crop.left ?? 0), -x / sx)
+    const right = Math.min(
+      width * (1 - (crop.right ?? 0)),
+      (viewport.width - x) / sx
+    )
+    const top = Math.max(height * (crop.top ?? 0), -y / sy)
+    const bottom = Math.min(
+      height * (1 - (crop.bottom ?? 0)),
+      (viewport.height - y) / sy
+    )
+    let first: PdfCanonicalPage['glyphs'][number] | undefined
+    for (const glyph of page.glyphs) {
+      const rect = glyph.rect
+      const intersects =
+        rect.y + rect.height > top &&
+        rect.y < bottom &&
+        rect.x + rect.width > left &&
+        rect.x < right
+      if (
+        intersects &&
+        glyph.text.trim() &&
+        (!first || rect.y < first.rect.y - 0.5 / sy)
+      )
+        first = glyph
+    }
+    const offset = first?.start
+    const boundary = page.boundaries.find((entry) => entry.offset === offset)
+    if (offset !== undefined && boundary)
+      return {
+        currentPageNumber: geometry.pageNumber,
+        anchor: {
+          pageNumber: geometry.pageNumber,
+          textId: boundary.textId,
+          text: page.text.slice(offset, offset + 80),
+          offset
+        }
+      }
+  }
+  return {
+    currentPageNumber: position.pageNumber,
+    verticalPercentage: position.verticalPercentage
+  }
+}
+
+export function nativeLayoutRestoreTarget(data: ReaderData, fromText: boolean) {
+  const layout = resolveReadingProgress(data, 'layout')
+  const text = fromText
+    ? normalizeTextProgress(data.textReadingProgress)
+    : undefined
+  const pageNumber = text?.currentPageNumber ?? layout?.pageNumber
+  if (pageNumber === undefined) return undefined
+  const savedRatio =
+    layout?.pageNumber === pageNumber && 'verticalPercentage' in layout
+      ? layout.verticalPercentage
+      : 0
+  return {
+    pageNumber,
+    verticalPercentage: text?.verticalPercentage ?? savedRatio,
+    anchor:
+      text?.anchor ??
+      (!text && layout && 'offset' in layout ? layout : undefined)
   }
 }
 

@@ -29,11 +29,14 @@ import type {
   ReaderDataStore
 } from '../../../src/host/readerDataStore'
 import type {
+  PdfCanonicalPage,
   PdfCommand,
   PdfEvent,
+  PdfGeometry,
   PdfIdentity,
   PdfTool
 } from '../../../src/nativePdf/contracts'
+import type { ReaderTextAnchor } from '../../../src/types/readerData'
 import {
   createNativeAnnotationController,
   nativeAnnotationControllerStore,
@@ -68,12 +71,15 @@ import { visibleOriginalPages } from '../../../src/nativePdf/geometry'
 import {
   nativeLayoutProgress,
   nativeLayoutProgressFromGeometry,
+  nativeLayoutRestoreTarget,
   nativeProgressKey,
+  nativeTextHandoffProgress,
   readerDataFromNativeSnapshot,
   withNativeLayoutProgress,
   withNativeRenderMode,
   withNativeOcrTexts
 } from '../../../src/nativePdf/hostProgress'
+import { NativeLayoutProgressSave } from '../../../src/nativePdf/layoutProgressSave'
 import type { ReaderWebViewHandle } from './ReaderWebView'
 import type {
   ReaderExtraOcr,
@@ -90,7 +96,10 @@ import {
   shouldRequestNativeOcr,
   type NativeOcrPageAvailability
 } from '../../../src/nativePdf/ocr'
-import { NativeOperationQueue } from '../../../src/nativePdf/persistence'
+import {
+  NATIVE_SAVE_DRAIN_TIMEOUT_MS,
+  NativeOperationQueue
+} from '../../../src/nativePdf/persistence'
 import {
   applyNativePageEditOperation,
   createNativePageEditOperation,
@@ -107,6 +116,8 @@ import {
   nativePdfErrorMessage,
   shouldReplaceNativePdfError
 } from '../../../src/nativePdf/errors'
+
+const NATIVE_POSITION_TEXT_TIMEOUT_MS = 2000
 
 function nativeIdentityFor(fileId: string): PdfIdentity {
   return {
@@ -744,7 +755,6 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     const [size, setSize] = useState({ width: 0, height: 0 })
     const [allowedPages, setAllowedPages] = useState<number[]>([])
     const [nativeTop, setNativeTop] = useState(0)
-    const [nativeViewportHeight, setNativeViewportHeight] = useState(0)
     const [pageCount, setPageCount] = useState(0)
     const pageCountRef = useRef(0)
     const [page, setPage] = useState(1)
@@ -786,12 +796,30 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     const committed = useRef(new Set<string>())
     const alive = useRef(true)
     const closed = useRef(false)
-    const lastNativeProgress = useRef<string | null>(null)
+    const progressSave = useMemo(() => new NativeLayoutProgressSave(), [guard])
+    const visibleGeometry = useRef<readonly PdfGeometry[]>([])
+    const positionViewport = useRef({ width: 0, height: 0 })
+    const positionText = useRef(new Map<number, PdfCanonicalPage>())
+    const positionTextAvailability = useRef(
+      new Map<number, NativeOcrPageAvailability>()
+    )
+    const positionTextChanged = useRef<(() => void) | undefined>(undefined)
+    const restoredLayout = useRef(false)
+    const restoreAnchor = useRef<
+      | {
+          anchor: ReaderTextAnchor
+          expiresAt: number
+          positionKey?: string
+        }
+      | undefined
+    >(undefined)
+    const modeToSave = useRef<'layout' | 'text' | undefined>(undefined)
+    const modeQueued = useRef(false)
     const activePane = useRef(isActivePane)
     activePane.current = isActivePane
     useEffect(() => {
-      lastNativeProgress.current = null
-    }, [isActivePane])
+      progressSave.reset()
+    }, [isActivePane, progressSave])
     const layoutModeWritten = useRef(false)
     const ocrRequests = useRef(new Map<string, number>())
     const ocrInFlight = useRef(new Set<string>())
@@ -841,11 +869,14 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         | Record<string, unknown>
     ): string {
       const requestId = `host-${++counter.current}`
-      queue.current.push({
+      const next = {
         ...identity,
         ...body,
         requestId
-      } as PdfCommand)
+      } as PdfCommand
+      queue.current.push(next)
+      if (next.type === 'navigate') restoreAnchor.current = undefined
+      if (next.type === 'text') acceptPositionText(next)
       pump()
       return requestId
     }
@@ -1049,10 +1080,11 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         pageEdit?: NativePageEditOperation
         undoPageEdit?: NativePageEditUndo
         positionOnly?: boolean
+        closingProgress?: boolean
         annotations?: boolean
       } = {}
     ): boolean {
-      if (!canSubmit()) return rejectNotReady()
+      if (!options.closingProgress && !canSubmit()) return rejectNotReady()
       saveQueue.add(
         options.pageEdit?.operationId ?? `save-${randomUUID()}`,
         async () => {
@@ -1461,16 +1493,21 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
       return true
     }
     useImperativeHandle(ref, () => ({
-      setRenderMode: (mode) =>
-        persist((snapshot) => withNativeRenderMode(snapshot.data, mode)),
+      setRenderMode: (mode) => {
+        if (!canSubmit()) return rejectNotReady()
+        modeToSave.current = mode
+        modeQueued.current = false
+        return true
+      },
       requestPageRenderCensus: () => {
         if (!web.current || webDisposed.current) return
         post({ type: 'census-request' })
       },
       debugHoldNextSave: (holdMs: number) => debugHoldSave(holdMs),
-      close: async (options?: { retry?: boolean }) => {
+      close: async (options) => {
         if (closed.current) return { status: 'closed' }
-        if (options?.retry) saveQueue.retry()?.catch(() => undefined)
+        if (!options?.handoff) modeToSave.current = undefined
+        restoreAnchor.current = undefined
         ocrEpoch.current += 1
         ocrRequests.current.clear()
         ocrInFlight.current.clear()
@@ -1488,7 +1525,11 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
           retry: options?.retry === true
         })
         try {
-          await saveQueue.drain()
+          if (modeToSave.current === 'text' && activePane.current)
+            await waitForPositionText()
+          flushNativeProgress(true)
+          if (options?.retry) saveQueue.retry()?.catch(() => undefined)
+          await saveQueue.drain(NATIVE_SAVE_DRAIN_TIMEOUT_MS)
           logNativePdfDiagnostic('reader-pdf-save-barrier-end', {
             ...identity,
             pendingSaves: saveQueue.pending,
@@ -1509,7 +1550,10 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
             waitedMs: Date.now() - drainStartedAt,
             result: 'failed'
           })
-          return { status: 'unconfirmed', reason: '原生高亮保存失败，请重试' }
+          return {
+            status: 'unconfirmed',
+            reason: '原生进度或编辑保存未确认，请重试'
+          }
         }
       }
     }))
@@ -1519,6 +1563,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
       webDisposed.current = false
       const subscription = AppState.addEventListener('change', (state) => {
         if (state !== 'active') {
+          flushNativeProgress()
           enqueue({ type: 'cancel' })
           post({ type: 'dismiss' })
           setMenuWithSource(null, 'app-state')
@@ -1527,6 +1572,13 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
       return () => {
         alive.current = false
         closed.current = true
+        progressSave.reset()
+        visibleGeometry.current = []
+        positionText.current.clear()
+        positionTextAvailability.current.clear()
+        positionTextChanged.current?.()
+        restoreAnchor.current = undefined
+        restoredLayout.current = false
         ocrEpoch.current += 1
         ocrRequests.current.clear()
         if (undoTimer.current) clearTimeout(undoTimer.current)
@@ -1534,7 +1586,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         disposeWebOnce()
         guard.close()
       }
-    }, [guard])
+    }, [guard, progressSave])
     useEffect(() => {
       if (previousOcrEnabled.current === ocrEnabled) return
       previousOcrEnabled.current = ocrEnabled
@@ -1577,10 +1629,13 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
             layoutForReaderData(readerDataSnapshot())
             rehydrateAnnotations()
           }
-          const granted = handoffRef.current
-            ? handoffRef.current.onAuthoritativeSnapshot(identity, snapshot)
-            : true
+          const writer = handoffRef.current
+          const granted =
+            !writer ||
+            writer.canWrite(identity) ||
+            writer.onAuthoritativeSnapshot(identity, snapshot)
           setAuthoritativeReady(granted)
+          if (granted && persistLayoutMode) restoreLayoutPosition()
           setAuthoritativeFailed(false)
           if (!granted) setStatus('PDFKit 可读；等待旧 Web 保存与写权交接')
         } catch (error) {
@@ -1610,20 +1665,151 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
       if (persist((snapshot) => withNativeRenderMode(snapshot.data, 'layout')))
         layoutModeWritten.current = true
     }, [persistLayoutMode, snapshotReady])
-    function persistNativeLayoutPage(
-      geometry: Extract<PdfEvent, { type: 'geometry' }>['pages'][number]
-    ) {
-      if (!isActivePane || !guard.ready || !canSubmit()) return
-      const progress =
-        nativeLayoutProgressFromGeometry(geometry, nativeViewportHeight) ??
-        nativeLayoutProgress(geometry.pageNumber)
-      if (!progress) return
-      const key = nativeProgressKey(progress)
-      if (lastNativeProgress.current === key) return
-      lastNativeProgress.current = key
-      persist((snapshot) => withNativeLayoutProgress(snapshot.data, progress), {
-        positionOnly: true
+    function currentNativePosition() {
+      const geometry = visibleGeometry.current[0]
+      return (
+        geometry &&
+        nativeLayoutProgressFromGeometry(
+          geometry,
+          positionViewport.current.height
+        )
+      )
+    }
+    function waitForPositionText(): Promise<void> {
+      const ready = () =>
+        !alive.current ||
+        visibleGeometry.current.every(
+          ({ pageNumber }) =>
+            positionTextAvailability.current.get(pageNumber) !== 'textLayer' ||
+            positionText.current.has(pageNumber)
+        )
+      if (ready()) return Promise.resolve()
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          positionTextChanged.current = undefined
+          reject(new Error('当前页文字定位尚未就绪'))
+        }, NATIVE_POSITION_TEXT_TIMEOUT_MS)
+        positionTextChanged.current = () => {
+          if (!ready()) return
+          clearTimeout(timeout)
+          positionTextChanged.current = undefined
+          resolve()
+        }
       })
+    }
+    function flushNativeProgress(closing = false) {
+      if (!authoritativeReady.current || closed.current) return
+      if (!closing && !canSubmit()) return
+      const stable =
+        activePane.current && guard.ready ? currentNativePosition() : undefined
+      const finalPosition = closing ? stable : undefined
+      const position = activePane.current
+        ? progressSave.take(finalPosition)
+        : undefined
+      const mode =
+        closing && (!modeQueued.current || position)
+          ? modeToSave.current
+          : undefined
+      if (!mode && !position) return
+      if (mode) modeQueued.current = true
+      const baseline = nativeLayoutRestoreTarget(readerDataSnapshot(), false)
+      const fallback =
+        stable ??
+        nativeLayoutProgress(
+          baseline?.pageNumber ?? page,
+          baseline?.verticalPercentage
+        )
+      const textProgress =
+        mode === 'text' && fallback
+          ? nativeTextHandoffProgress(
+              fallback,
+              visibleGeometry.current,
+              positionText.current,
+              positionViewport.current
+            )
+          : undefined
+      persist(
+        (snapshot) => {
+          const data =
+            position && activePane.current
+              ? withNativeLayoutProgress(snapshot.data, position)
+              : snapshot.data
+          const activeTextProgress = activePane.current
+            ? textProgress
+            : undefined
+          return mode
+            ? withNativeRenderMode(data, mode, activeTextProgress)
+            : data
+        },
+        { positionOnly: !mode, closingProgress: closing }
+      )
+    }
+    function observeNativePosition(pages: readonly PdfGeometry[]) {
+      visibleGeometry.current = pages
+      positionTextChanged.current?.()
+      const progress = currentNativePosition()
+      const restore = restoreAnchor.current
+      if (restore && progress) {
+        const key = nativeProgressKey(progress)
+        if (restore.positionKey && restore.positionKey !== key)
+          restoreAnchor.current = undefined
+        else if (progress.pageNumber === restore.anchor.pageNumber)
+          restore.positionKey = key
+      }
+      if (progress && activePane.current && guard.ready && canSubmit())
+        progressSave.schedule(progress, flushNativeProgress)
+    }
+    function restoreLayoutPosition() {
+      if (!pageCountRef.current || restoredLayout.current) return
+      if (persistLayoutMode && !authoritativeReady.current) return
+      restoredLayout.current = true
+      const data = readerDataSnapshot()
+      const target = nativeLayoutRestoreTarget(data, persistLayoutMode)
+      const allowed = visibleOriginalPages(
+        pageCountRef.current,
+        data.hiddenPages
+      )
+      if (!target || !allowed.includes(target.pageNumber)) return
+      const { anchor, ...position } = target
+      enqueue({ type: 'navigate', ...position })
+      if (anchor) {
+        restoreAnchor.current = {
+          anchor,
+          expiresAt: Date.now() + NATIVE_POSITION_TEXT_TIMEOUT_MS
+        }
+        alignRestoredAnchor(positionText.current.get(anchor.pageNumber))
+      }
+    }
+    function acceptPositionText(
+      command: Extract<PdfCommand, { type: 'text' }>
+    ) {
+      const pages = positionText.current
+      if (command.clear) pages.clear()
+      for (const n of pages.keys())
+        if (!command.retain.includes(n)) pages.delete(n)
+      for (const page of command.pages) {
+        if (!page.text && pages.has(page.pageNumber)) continue
+        const positionMapping = { ...page }
+        delete positionMapping.textImage
+        pages.set(page.pageNumber, positionMapping)
+      }
+      positionTextChanged.current?.()
+      alignRestoredAnchor(
+        command.pages.find(
+          (page) => page.pageNumber === restoreAnchor.current?.anchor.pageNumber
+        )
+      )
+    }
+    function alignRestoredAnchor(canonical?: PdfCanonicalPage) {
+      const pending = restoreAnchor.current
+      if (!pending || pending.expiresAt < Date.now()) return
+      const { anchor } = pending
+      const offset = canonical?.boundaries.find(
+        (boundary) =>
+          boundary.offset === anchor.offset && boundary.textId === anchor.textId
+      )?.offset
+      if (offset !== undefined)
+        enqueue({ type: 'navigate', pageNumber: anchor.pageNumber, offset })
     }
     const ocrRuntime: NativeOcrRuntime = {
       fileId: record.fileId,
@@ -1680,6 +1866,13 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     // eslint-disable-next-line sonarjs/cognitive-complexity
     function onEvent(event: PdfEvent) {
       if (!guard.receive(event)) return
+      if (event.type === 'textNeeded') {
+        const availability = positionTextAvailability.current
+        for (const [page, textLayer] of Object.entries(
+          event.textAvailability ?? {}
+        ))
+          availability.set(Number(page), textLayer)
+      }
       post({ type: 'nativeEvent', event })
       diagnostic(event)
       if (event.type === 'complete' || event.type === 'error') {
@@ -1731,22 +1924,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         enqueue({ type: 'layout', pages: allowed, crops })
         enqueue({ type: 'restoreComplete' })
         rehydrateAnnotations()
-        const saved = readerDataFromNativeSnapshot(
-          latest.current.data,
-          latest.current.progress
-        )?.layoutReadingProgress
-        if (
-          saved &&
-          'pageNumber' in saved &&
-          allowed.includes(saved.pageNumber)
-        )
-          enqueue({
-            type: 'navigate',
-            pageNumber: saved.pageNumber,
-            ...('verticalPercentage' in saved
-              ? { verticalPercentage: saved.verticalPercentage }
-              : {})
-          })
+        restoreLayoutPosition()
       }
       if (event.type === 'geometry') {
         setMenuWithSource(null, 'native-geometry')
@@ -1798,7 +1976,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
             }
           }
           setPage(event.pages[0].pageNumber)
-          persistNativeLayoutPage(event.pages[0])
+          observeNativePosition(event.pages)
         }
       }
       if (event.type === 'textNeeded')
@@ -1976,8 +2154,9 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         />
         <ReaderPdfView
           onLayout={(event) => {
-            setNativeTop(event.nativeEvent.layout.y)
-            setNativeViewportHeight(event.nativeEvent.layout.height)
+            const { y, width, height } = event.nativeEvent.layout
+            setNativeTop(y)
+            positionViewport.current = { width, height }
           }}
           command={command}
           configuration={nativeSelectionConfiguration}

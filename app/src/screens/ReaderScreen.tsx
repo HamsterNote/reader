@@ -589,9 +589,10 @@ function ReaderScreenSession({
       phase: scope.snapshot.phase,
       retrySave
     })
-    const result = (await nativeRef.current?.close({ retry: retrySave })) ?? {
-      status: 'closed'
-    }
+    const result = (await nativeRef.current?.close({
+      retry: retrySave,
+      handoff: scope.snapshot.target === 'web'
+    })) ?? { status: 'closed' }
     logNativePdfDiagnostic('reader-pdf-handoff-barrier-end', {
       ...identity,
       direction: 'native',
