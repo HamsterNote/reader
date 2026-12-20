@@ -3,6 +3,15 @@ const diagnosticsGlobals = globalThis as typeof globalThis & {
   __READER_NATIVE_PDF_DIAGNOSTICS__?: boolean
 }
 
+// Expo requires dot notation to inline this value into the Release bundle.
+export const s14CaptureEnabled =
+  typeof process !== 'undefined' &&
+  process.env.EXPO_PUBLIC_HAM548_PERF_CAPTURE === '1'
+
+export function nativePdfPerformanceEnabled(): boolean {
+  return diagnosticsGlobals.__DEV__ === true || s14CaptureEnabled
+}
+
 const SENSITIVE_KEYS = new Set([
   'sourcetoken',
   'sessiontoken',
@@ -38,7 +47,7 @@ export function logNativePdfDiagnostic(
   payload?: unknown
 ): void {
   if (
-    diagnosticsGlobals.__DEV__ !== true &&
+    !nativePdfPerformanceEnabled() &&
     diagnosticsGlobals.__READER_NATIVE_PDF_DIAGNOSTICS__ !== true
   )
     return

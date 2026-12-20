@@ -9,6 +9,7 @@ import { createPdfWorkerFromAsset } from './pdfWorker'
 export type HostBootstrap = {
   readonly sessionId: string
   readonly sourceToken: string
+  readonly s14Capture?: boolean
 }
 
 type CheckResult = {

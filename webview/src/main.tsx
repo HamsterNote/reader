@@ -65,6 +65,16 @@ function startHostedReader(
   host: HostBootstrap,
   post: (raw: string) => void
 ): void {
+  if (host.s14Capture) {
+    window.__READER_S14_PDF_PAINT__ = (pageNumber) => {
+      post(
+        pageRenderCensusReply(undefined, {
+          pageNumber,
+          paintCandidateAt: Date.now()
+        })
+      )
+    }
+  }
   const root = createRoot(rootElement)
   const readerProgress = createRef<ReaderProgressHandle>()
   // 关闭前等待未确认写入的时间上限；超时仍释放，但不声称已保存。

@@ -55,7 +55,11 @@ import type {
   ReaderDataStore
 } from '../../../src/host/readerDataStore'
 import type { PdfIdentity } from '../../../src/nativePdf/contracts'
-import { logNativePdfDiagnostic } from '../../../src/nativePdf/diagnostics'
+import {
+  logNativePdfDiagnostic,
+  s14CaptureEnabled
+} from '../../../src/nativePdf/diagnostics'
+import { logS14Census } from '../nativePdf/s14Capture'
 import {
   pageRenderCensusRequest,
   parsePageRenderCensusMessage
@@ -198,10 +202,11 @@ const SUPPRESSED_READER_MENU_ITEMS: WebViewProps['suppressMenuItems'] = [
 ]
 
 function buildBootstrapScript(sessionId: string, sourceToken: string): string {
-  const payload = JSON.stringify({ sessionId, sourceToken }).replace(
-    /</g,
-    '\\u003c'
-  )
+  const payload = JSON.stringify({
+    sessionId,
+    sourceToken,
+    ...(s14CaptureEnabled ? { s14Capture: true } : {})
+  }).replace(/</g, '\\u003c')
   return `
     window.__READER_HOST__ = Object.freeze(${payload});
     window.__READER_HOST_SECURITY__ = Object.freeze({
@@ -219,7 +224,7 @@ export type ReaderWebViewHandle = {
   readonly setRenderMode?: (mode: 'layout' | 'text') => boolean
   readonly discardUnconfirmed?: () => Promise<BridgeCloseResult>
   /** 设备取证：向当前 Web 侧请求一次 PDF.js 页面画布渲染计数。 */
-  readonly requestPageRenderCensus?: () => void
+  readonly requestPageRenderCensus?: (requestId?: string) => void
   /** 设备取证：入队一次延迟写盘，制造可控的「待确认写入」窗口。 */
   readonly debugHoldNextSave?: (holdMs: number) => boolean
   readonly close: (options?: {
@@ -279,8 +284,8 @@ export const ReaderWebView = forwardRef<
         await sessionRef.current?.discardUnconfirmed()
         return { status: 'closed' }
       },
-      requestPageRenderCensus: () => {
-        webRef.current?.postMessage(pageRenderCensusRequest())
+      requestPageRenderCensus: (requestId) => {
+        webRef.current?.postMessage(pageRenderCensusRequest(requestId))
       },
       close: async (options): Promise<BridgeCloseResult> => {
         const session = sessionRef.current
@@ -375,6 +380,7 @@ export const ReaderWebView = forwardRef<
       // HAM-278 组 1：Web 侧回传的页面画布计数，先于桥协议处理，不进会话。
       const census = parsePageRenderCensusMessage(raw)
       if (census) {
+        logS14Census('web', sessionId, census)
         logNativePdfDiagnostic('reader-pdf-page-render-census', {
           renderer: 'web',
           outerWebMounted: true,

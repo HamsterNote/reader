@@ -1,15 +1,30 @@
 import ExpoModulesCore
 import PDFKit
 import UIKit
+import os.log
+import os.signpost
 
 enum ReaderPdfDiagnostics {
-  static var enabled = false
-  static func log(_ message: @autoclosure () -> String) {
+  static func shouldLog(_ enabled: Bool) -> Bool {
     #if DEBUG
-    NSLog("%@", message())
+    return true
     #else
-    if enabled { NSLog("%@", message()) }
+    return enabled
     #endif
+  }
+
+  static func log(_ message: @autoclosure () -> String, enabled: Bool) {
+    if shouldLog(enabled) { NSLog("%@", message()) }
+  }
+}
+
+private enum ReaderS14Capture {
+  static let log = OSLog(subsystem: "com.hamsternote.reader", category: "S14")
+
+  static func record(_ message: String) {
+    let hostClockMs = CACurrentMediaTime() * 1000
+    os_signpost(.event, log: log, name: "Reader S14", "hostClockMs=%{public}.3f %{public}@", hostClockMs, message)
+    NSLog("reader-s14 hostClockMs=%.3f %@", hostClockMs, message)
   }
 }
 
@@ -19,12 +34,17 @@ public class ReaderPdfModule: Module {
     Function("capabilities") {
       return ["nativeLayout": true, "thumbnails": true, "textGeometry": true, "pageImage": true]
     }
+    Function("logS14Capture") { (message: String) in
+      ReaderS14Capture.record(message)
+    }
     AsyncFunction("recognizePage") { (imageBase64: String) in
       try ReaderVisionOcr.recognize(imageBase64)
     }.runOnQueue(ReaderVisionOcr.queue)
     View(ReaderPdfView.self) {
       Events("onPdfEvent")
-      Prop("configuration") { (view: ReaderPdfView, value: [String: Double]) in view.configuration = value }
+      Prop("configuration") { (view: ReaderPdfView, value: [String: Double]) in
+        view.configuration = value
+      }
       Prop("command") { (view: ReaderPdfView, value: [String: Any]?) in
         if let value = value { view.receive(value) }
       }
@@ -63,18 +83,36 @@ func jsonPoint(_ p: CGPoint) -> [String: Double] { ["x": p.x, "y": p.y] }
 
 /** A page bitmap contains only PDF content; selection never enters this layer. */
 final class ReaderPdfPageView: UIView {
+  private let diagnosticsEnabled: Bool
   var page: PDFPage?
-  var painted: (() -> Void)?
+  var painted: ((CGRect) -> Void)?
   var zoomScale: CGFloat = 1
   private var pageDrawLogEmitted = false
+  private let pageDrawLogLock = NSLock()
+  init(frame: CGRect, diagnosticsEnabled: Bool) {
+    self.diagnosticsEnabled = diagnosticsEnabled
+    super.init(frame: frame)
+  }
+  required init?(coder: NSCoder) { return nil }
+
+  private func logDiagnostic(_ message: @autoclosure () -> String) {
+    ReaderPdfDiagnostics.log(message(), enabled: diagnosticsEnabled)
+  }
+  private func shouldLogFirstDraw() -> Bool {
+    guard ReaderPdfDiagnostics.shouldLog(diagnosticsEnabled) else { return false }
+    pageDrawLogLock.lock()
+    defer { pageDrawLogLock.unlock() }
+    guard !pageDrawLogEmitted else { return false }
+    pageDrawLogEmitted = true
+    return true
+  }
   override class var layerClass: AnyClass { CATiledLayer.self }
   override func draw(_ rect: CGRect) {
-    if !pageDrawLogEmitted {
-      pageDrawLogEmitted = true
-      ReaderPdfDiagnostics.log("ReaderPdf draw pageOnce=1 bounds=\(bounds) scale=\(contentScaleFactor) zoom=\(zoomScale) rect=\(rect)")
+    if shouldLogFirstDraw() {
+      logDiagnostic("ReaderPdf draw pageOnce=1 bounds=\(bounds) scale=\(contentScaleFactor) zoom=\(zoomScale) rect=\(rect)")
     }
     guard let context = UIGraphicsGetCurrentContext(), let page = page else {
-      ReaderPdfDiagnostics.log("ReaderPdf draw skipped context=\(UIGraphicsGetCurrentContext() != nil) page=\(page != nil)")
+      logDiagnostic("ReaderPdf draw skipped context=\(UIGraphicsGetCurrentContext() != nil) page=\(page != nil)")
       return
     }
     context.setFillColor(UIColor.white.cgColor); context.fill(bounds)
@@ -85,7 +123,7 @@ final class ReaderPdfPageView: UIView {
     // page.transform(for:) here as well moves rotated/off-origin pages twice.
     page.draw(with: .cropBox, to: context)
     context.restoreGState()
-    DispatchQueue.main.async { [weak self] in self?.painted?() }
+    DispatchQueue.main.async { [weak self] in self?.painted?(rect) }
   }
 }
 
@@ -115,6 +153,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private var textTextures = NSCache<NSNumber, UIImage>()
   private var revision = 0
   private var firstDisplayed = false, restoreComplete = false
+  private var s14VisibleTileLogged = false
   private var start: PdfEndpoint?, end: PdfEndpoint?
   private var activeRangeId: String?
   private var beforeDrag: (PdfEndpoint?, PdfEndpoint?)?
@@ -185,6 +224,10 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     NotificationCenter.default.addObserver(self, selector: #selector(cancelSelection), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
   }
+  private var diagnosticsEnabled: Bool { configuration["performanceDiagnostics"] == 1 }
+  private func logDiagnostic(_ message: @autoclosure () -> String) {
+    ReaderPdfDiagnostics.log(message(), enabled: diagnosticsEnabled)
+  }
   deinit { for url in ownedPreviews { try? FileManager.default.removeItem(at:url) }; timer?.invalidate(); previewQueue.cancelAllOperations(); NotificationCenter.default.removeObserver(self) }
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     if (event?.allTouches?.count ?? 0) > 1 { cancelSelection() }
@@ -232,15 +275,15 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       let path = url.resolvingSymlinksInPath().path
       let exists = FileManager.default.fileExists(atPath: path)
       let readable = FileManager.default.isReadableFile(atPath: path)
-      ReaderPdfDiagnostics.log("ReaderPdf open exists=\(exists) readable=\(readable)")
+      logDiagnostic("ReaderPdf open exists=\(exists) readable=\(readable)")
       guard roots.contains(where: { path.hasPrefix($0 + "/") }) else { error("PERMISSION",request,"PDF 路径不在应用容器内"); return }
       guard readable else { error("PERMISSION",request,"PDF 不可读"); return }
       guard let doc = PDFDocument(url: url) else {
-        ReaderPdfDiagnostics.log("ReaderPdf document error=CORRUPT documentOpened=false pageCount=0 locked=false exists=\(exists) readable=\(readable)")
+        logDiagnostic("ReaderPdf document error=CORRUPT documentOpened=false pageCount=0 locked=false exists=\(exists) readable=\(readable)")
         error("CORRUPT",request,"PDFKit document=nil"); return
       }
       let openError = doc.isLocked ? "PASSWORD_REQUIRED" : (doc.pageCount > 0 ? "NONE" : "CORRUPT")
-      ReaderPdfDiagnostics.log("ReaderPdf document error=\(openError) documentOpened=true pageCount=\(doc.pageCount) locked=\(doc.isLocked) exists=\(exists) readable=\(readable)")
+      logDiagnostic("ReaderPdf document error=\(openError) documentOpened=true pageCount=\(doc.pageCount) locked=\(doc.isLocked) exists=\(exists) readable=\(readable)")
       guard !doc.isLocked else { error("PASSWORD_REQUIRED",request,"PDF 已加密"); return }
       guard doc.pageCount > 0 else { error("CORRUPT",request,"PDF 页数为 0"); return }
       document = doc; pages = Array(1...doc.pageCount)
@@ -285,20 +328,20 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
         for p in c["pages"] as? [[String: Any]] ?? [] {
           guard let n = p["pageNumber"] as? Int, pages.contains(n), let str = p["text"] as? String,
                 let bs = p["boundaries"] as? [[String: Any]], let gs = p["glyphs"] as? [[String: Any]] else {
-            ReaderPdfDiagnostics.log("ReaderPdf text rejected request=\(request) reason=invalid-payload")
+            logDiagnostic("ReaderPdf text rejected request=\(request) reason=invalid-payload")
             continue
           }
-          ReaderPdfDiagnostics.log("ReaderPdf text received source=\(source) clear=\(clear) page=\(n) utf16=\(str.utf16.count) boundariesInput=\(bs.count) glyphsInput=\(gs.count)")
+          logDiagnostic("ReaderPdf text received source=\(source) clear=\(clear) page=\(n) utf16=\(str.utf16.count) boundariesInput=\(bs.count) glyphsInput=\(gs.count)")
           let boundaries = bs.compactMap { b -> CanonicalBoundary? in
             guard let o = b["offset"] as? Int, o >= 0 && o <= str.utf16.count else { return nil }
             return CanonicalBoundary(offset:o,rect:pdfRect(b["rect"]))
           }
           guard boundaries.count == str.utf16.count + 1 else {
-            ReaderPdfDiagnostics.log("ReaderPdf text rejected page=\(n) reason=MAPPING_NOT_READY utf16=\(str.utf16.count) boundaries=\(boundaries.count)")
+            logDiagnostic("ReaderPdf text rejected page=\(n) reason=MAPPING_NOT_READY utf16=\(str.utf16.count) boundaries=\(boundaries.count)")
             error("MAPPING_NOT_READY",request); continue
           }
           if str.isEmpty, !clear, text[n]?.text.isEmpty == false {
-            ReaderPdfDiagnostics.log("ReaderPdf text ignored source=\(source) page=\(n) reason=empty-would-overwrite existingUtf16=\(text[n]?.text.utf16.count ?? 0)")
+            logDiagnostic("ReaderPdf text ignored source=\(source) page=\(n) reason=empty-would-overwrite existingUtf16=\(text[n]?.text.utf16.count ?? 0)")
             continue
           }
           if let raw = p["textImage"] as? String, let base64 = raw.split(separator:",",maxSplits:1).last,
@@ -309,11 +352,11 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
             guard let a = g["start"] as? Int, let b = g["end"] as? Int, let s = g["text"] as? String else { return nil }
             return CanonicalGlyph(start:a,end:b,text:s,rect:pdfRect(g["rect"]))
           })
-          ReaderPdfDiagnostics.log("ReaderPdf text accepted source=\(source) page=\(n) canonicalReady=1 utf16=\(text[n]?.text.utf16.count ?? 0) boundaries=\(text[n]?.boundaries.count ?? 0) glyphs=\(text[n]?.glyphs.count ?? 0)")
+          logDiagnostic("ReaderPdf text accepted source=\(source) page=\(n) canonicalReady=1 utf16=\(text[n]?.text.utf16.count ?? 0) boundaries=\(text[n]?.boundaries.count ?? 0) glyphs=\(text[n]?.glyphs.count ?? 0)")
         }
         if clear { text.removeAll() }
         text = text.filter { retain.contains($0.key) || pageViews[$0.key] != nil }
-        ReaderPdfDiagnostics.log("ReaderPdf text retained pages=\(text.keys.sorted()) pageViews=\(pageViews.keys.sorted())")
+        logDiagnostic("ReaderPdf text retained pages=\(text.keys.sorted()) pageViews=\(pageViews.keys.sorted())")
         updateSelection()
       case "annotations":
         annotations = c["ranges"] as? [[String: Any]] ?? []
@@ -367,6 +410,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     cancelInk(); strokes = []; strokeLayers.forEach { $0.removeFromSuperlayer() }; strokeLayers = []
     document = nil; pages = []; frames = [:]; text = [:]; crops = [:]; seen = []
     start = nil; end = nil; firstDisplayed = false; restoreComplete = false; revision = 0
+    s14VisibleTileLogged = false
     scroll.setZoomScale(1,animated:false)
     setUnzoomedContentSize(.zero)
     scroll.contentInset = .zero; scroll.contentOffset = .zero
@@ -454,7 +498,9 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     for n in keep where pageViews[n] == nil {
       guard let frame = frames[n], let slot = slots[n], let page = doc.page(at:n-1) else { continue }
       let wrapper = UIView(frame:slot); wrapper.clipsToBounds = true; wrapper.isUserInteractionEnabled = false
-      let view = ReaderPdfPageView(frame:frame.offsetBy(dx:-slot.minX,dy:-slot.minY)); view.page = page
+      let view = ReaderPdfPageView(frame: frame.offsetBy(dx: -slot.minX, dy: -slot.minY),
+                                   diagnosticsEnabled: diagnosticsEnabled)
+      view.page = page
       if let tiled = view.layer as? CATiledLayer {
         tiled.contentsScale = UIScreen.main.scale
         tiled.tileSize = CGSize(width: 1024, height: 1024)
@@ -463,10 +509,15 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       view.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
       view.isUserInteractionEnabled = false
       let generation = sourceEpoch
-      view.painted = { [weak self, weak view] in
+      view.painted = { [weak self, weak view] drawnTile in
         guard let self = self, view?.superview != nil, generation == self.sourceEpoch,
               self.slots[n]?.intersects(self.scroll.convert(self.scroll.bounds,to:self.content)) == true else { return }
-        if !self.firstDisplayed { self.firstDisplayed = true; self.emit(["type":"displayed","pageNumber":n]); self.emitReady() }
+        if let view = view { self.recordS14VisibleTile(drawnTile, page: n, view: view) }
+        if !self.firstDisplayed {
+          self.firstDisplayed = true
+          self.emit(["type":"displayed", "pageNumber":n])
+          self.emitReady()
+        }
       }
       wrapper.addSubview(view); content.insertSubview(wrapper,at:0); pageViews[n] = view; view.setNeedsDisplay()
     }
@@ -498,6 +549,15 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
               "crop":crops[String(n)] ?? crops["page-\(n)"] ?? [:],"pageToViewport":[scale,0,0,scale,origin.x,origin.y],"geometryRevision":revision]
     }
     emit(["type":"geometry","pages":geometry,"geometryRevision":revision]); updateSelection(); updateAnnotations(); updateRects(); updateStrokes()
+  }
+  private func recordS14VisibleTile(_ rect: CGRect, page: Int, view: ReaderPdfPageView) {
+    guard diagnosticsEnabled, !s14VisibleTileLogged, view.window != nil,
+          let slot = slots[page] else { return }
+    let viewport = scroll.convert(scroll.bounds, to: content)
+    let tile = view.convert(rect, to: content).intersection(slot)
+    guard tile.intersects(viewport) else { return }
+    s14VisibleTileLogged = true
+    ReaderS14Capture.record("reader-pdf-visible-tile-drawn renderer=pdfkit page=\(page)")
   }
   private func emitReady() { if firstDisplayed && restoreComplete { emit(["type":"ready","pageNumber":visiblePage()]) } }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
@@ -706,19 +766,19 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private func hit(_ point: CGPoint) -> PdfEndpoint? {
     let p = convert(point,to:content)
     guard let n = pages.first(where: { slots[$0]?.contains(p) == true }) else {
-      ReaderPdfDiagnostics.log("ReaderPdf hit miss reason=outside-slot selfPoint=\(point) contentPoint=\(p)")
+      logDiagnostic("ReaderPdf hit miss reason=outside-slot selfPoint=\(point) contentPoint=\(p)")
       return nil
     }
     guard let f = frames[n], let mapping = text[n] else {
-      ReaderPdfDiagnostics.log("ReaderPdf hit miss page=\(n) reason=canonical-not-ready textPages=\(text.keys.sorted())")
+      logDiagnostic("ReaderPdf hit miss page=\(n) reason=canonical-not-ready textPages=\(text.keys.sorted())")
       return nil
     }
     let local = CGPoint(x:p.x-f.minX,y:p.y-f.minY)
-    ReaderPdfDiagnostics.log("ReaderPdf hit page=\(n) local=\(local) canonicalReady=1 utf16=\(mapping.text.utf16.count) boundaries=\(mapping.boundaries.count) glyphs=\(mapping.glyphs.count)")
+    logDiagnostic("ReaderPdf hit page=\(n) local=\(local) canonicalReady=1 utf16=\(mapping.text.utf16.count) boundaries=\(mapping.boundaries.count) glyphs=\(mapping.glyphs.count)")
     // Only actual line bounds can hit; never add a handle/finger compensation.
     let candidates = mapping.boundaries.filter { $0.rect.minY <= local.y && $0.rect.maxY >= local.y }
     if let b = candidates.min(by: { abs($0.rect.minX-local.x) < abs($1.rect.minX-local.x) }) {
-      ReaderPdfDiagnostics.log("ReaderPdf hit boundary page=\(n) offset=\(b.offset)")
+      logDiagnostic("ReaderPdf hit boundary page=\(n) offset=\(b.offset)")
       return PdfEndpoint(page:n,offset:b.offset)
     }
     // OCR providers may return a box without reliable per-character width.
@@ -726,10 +786,10 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     // this preserves long-press selection even when boundary rectangles are
     // degenerate, while the stored canonical text remains the source of truth.
     guard let glyph = mapping.glyphs.first(where: { $0.rect.minY <= local.y && $0.rect.maxY >= local.y }) else {
-      ReaderPdfDiagnostics.log("ReaderPdf hit miss page=\(n) reason=no-boundary-or-glyph local=\(local)")
+      logDiagnostic("ReaderPdf hit miss page=\(n) reason=no-boundary-or-glyph local=\(local)")
       return nil
     }
-    ReaderPdfDiagnostics.log("ReaderPdf hit glyph page=\(n) offset=\(glyph.start)")
+    logDiagnostic("ReaderPdf hit glyph page=\(n) offset=\(glyph.start)")
     return PdfEndpoint(page:n,offset:glyph.start)
   }
   private func updateSelection() {
@@ -776,7 +836,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     if g.numberOfTouches > 1 { cancelSelection(); return }
     if g.state == .began {
       let point = g.location(in:self)
-      ReaderPdfDiagnostics.log("ReaderPdf longPress began point=\(point) contentPoint=\(convert(point,to:content))")
+      logDiagnostic("ReaderPdf longPress began point=\(point) contentPoint=\(convert(point,to:content))")
     }
     if g.state == .began, let e = hit(g.location(in:self)), let p = text[e.page], !p.text.isEmpty {
       beforeDrag = (start,end); beforeRangeId = activeRangeId; activeRangeId = nil
@@ -790,7 +850,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       activeTouch = (g as? ReaderSelectionHold)?.inputType == .direct
       pointer = g.location(in:self); updateSelection(); sendSelection("preview")
     } else if g.state == .began {
-      ReaderPdfDiagnostics.log("ReaderPdf longPress no-selection canonicalPages=\(text.keys.sorted())")
+      logDiagnostic("ReaderPdf longPress no-selection canonicalPages=\(text.keys.sorted())")
     } else if g.state == .changed { move(g.location(in:self)) }
     else if g.state == .ended { finish(g.location(in:self)) }
     else if g.state == .cancelled || g.state == .failed { cancelSelection() }

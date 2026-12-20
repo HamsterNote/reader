@@ -44,9 +44,11 @@ describe('PDF.js page canvas render census (HAM-278 group 1)', () => {
     instrumentPdfRenderCensus(
       queue as unknown as Parameters<typeof instrumentPdfRenderCensus>[0]
     )
-    expect(queue.renderView({ id: 1 } as never)).toBe(true)
+    expect(queue.renderView({ id: 1, renderingState: 0 } as never)).toBe(true)
     expect(pageRenderCensus().pageCanvasRenders).toBe(1)
-    expect(queue.renderView({ id: 9 } as never)).toBe(false)
+    expect(queue.renderView({ id: 1, renderingState: 1 } as never)).toBe(true)
+    expect(queue.renderView({ id: 1, renderingState: 2 } as never)).toBe(true)
+    expect(queue.renderView({ id: 9, renderingState: 0 } as never)).toBe(false)
     expect(pageRenderCensus().pageCanvasRenders).toBe(1)
     expect(pageRenderCensus().pages).toEqual([1])
   })
@@ -70,9 +72,9 @@ describe('PDF.js page canvas render census (HAM-278 group 1)', () => {
     instrumentPdfRenderCensus(
       queue as unknown as Parameters<typeof instrumentPdfRenderCensus>[0]
     )
-    expect(queue.renderView({ id: 1 } as never)).toBe(true)
+    expect(queue.renderView({ id: 1, renderingState: 0 } as never)).toBe(true)
     expect(pageRenderCensus().pageCanvasRenders).toBe(1)
-    expect(queue.renderView({ id: 9 } as never)).toBe(false)
+    expect(queue.renderView({ id: 9, renderingState: 0 } as never)).toBe(false)
     expect(pageRenderCensus().pageCanvasRenders).toBe(1)
     expect(pageRenderCensus().pages).toEqual([1])
     expect(rendered).toEqual([1])
