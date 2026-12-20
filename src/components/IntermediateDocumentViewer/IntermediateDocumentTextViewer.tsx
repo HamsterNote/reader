@@ -100,7 +100,10 @@ import {
   combinePdfTextSelectionGroups,
   restorePdfTextSelection
 } from './pdfSelectionOffsets'
-import { getSelectionGroup } from '../selection/selectionGroups'
+import {
+  getSelectionGroup,
+  replaceSelectionGroup
+} from '../selection/selectionGroups'
 import { deriveLayoutSelectionRange } from './layoutHighlightAdapter'
 import { releaseSourceTextGeometry } from './sourceTextGeometry'
 import { parsePublicPageId } from './rangeJumpHelpers'
@@ -3179,13 +3182,61 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     ]
   )
 
-  const handleLinkedUpdateRange = useCallback(
-    (range: LinkedSelectionRange) => {
-      const publicRange = mapRuntimeRangeToPublic(range, scopeId)
+  const checkpointSavedGroup = useCallback(
+    (id: string, replacement: readonly ReaderSelectionRange[]) => {
+      if (!textAnnotationHistory) return
+      const present = textAnnotationHistory.getPresent()
+      const previous = getSelectionGroup(present.ranges, id)
+      if (!previous.length) return
+      const selected = present.selectedRangeId
+      textAnnotationHistory.setCheckpoint(
+        {
+          ...present,
+          ranges: replaceSelectionGroup(present.ranges, previous, replacement),
+          selectedRangeId: previous.some((item) => item.id === selected)
+            ? ((
+                replacement.find((item) => item.id === selected) ??
+                replacement[0]
+              )?.id ?? null)
+            : selected
+        },
+        replacement.length ? 'update-range' : 'clear'
+      )
+    },
+    [textAnnotationHistory]
+  )
 
-      if (publicRange) {
-        const textRanges = toTextRanges(publicRange)
-        if (textRanges.length === 0) return
+  const removeSavedRange = useCallback(
+    (id: string) => {
+      if (!onRemoveRange || !textAnnotationHistory?.getStatus().enabled)
+        return false
+      const group = getSelectionGroup(storedRangesRef.current, id)
+      if (!group.length) return false
+      checkpointSavedGroup(id, [])
+      if (!isRangesControlled)
+        setInternalRanges((current) =>
+          replaceSelectionGroup(current, group, [])
+        )
+      for (const range of group) onRemoveRange(range.id)
+      return true
+    },
+    [
+      checkpointSavedGroup,
+      isRangesControlled,
+      onRemoveRange,
+      textAnnotationHistory
+    ]
+  )
+
+  const handleLinkedUpdateRange = useCallback(
+    (range: LinkedSelectionRange, publishLinkedData?: () => void) => {
+      const publicRange = mapRuntimeRangeToPublic(range, scopeId)
+      const textRanges = publicRange ? toTextRanges(publicRange) : []
+      if (publicRange && textRanges.length)
+        checkpointSavedGroup(publicRange.id, textRanges)
+      publishLinkedData?.()
+
+      if (publicRange && textRanges.length) {
         // A PDF selection may split into canonical fragments whose IDs change
         // as either endpoint moves. Hosts using the per-range callbacks upsert
         // updates; they also need removals for fragments no longer selected.
@@ -3221,6 +3272,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
       }
     },
     [
+      checkpointSavedGroup,
       isRangesControlled,
       isEpub,
       onLinkedUpdateRange,
@@ -3317,8 +3369,9 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
       // snapshot as well as the update notification. Otherwise controlled
       // hosts keep the old endpoints behind the temporary handle preview.
       runtimeLinkedDataRef.current = next
-      handleLinkedDataChange(next, range.id)
-      handleLinkedUpdateRange(range)
+      handleLinkedUpdateRange(range, () =>
+        handleLinkedDataChange(next, range.id)
+      )
     },
     [handleLinkedDataChange, handleLinkedUpdateRange]
   )
@@ -3465,6 +3518,7 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
       confirm: highlightSelection,
       confirmRect: () => {},
       clear: clearSelections,
+      removeRange: removeSavedRange,
       scrollToRange,
       scrollToRect: () => {},
       undo: () => textAnnotationHistory?.undo().applied ?? false,
@@ -3478,7 +3532,13 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
         scrollContainerRef.current?.scrollTo?.({ top: y, behavior: 'auto' })
       }
     }),
-    [clearSelections, highlightSelection, scrollToRange, textAnnotationHistory]
+    [
+      clearSelections,
+      highlightSelection,
+      removeSavedRange,
+      scrollToRange,
+      textAnnotationHistory
+    ]
   )
 
   const syncForwardedSelectionRef = useCallback(() => {
@@ -4037,7 +4097,12 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
           selectedRangeId={effectiveSelectedRangeId}
           onSelectRange={handlePageLinkedSelectRange}
           onNavigateToRange={scrollToRange}
-          onDeleteRange={onRemoveRange}
+          onDeleteRange={
+            onRemoveRange &&
+            ((id) => {
+              if (!removeSavedRange(id)) onRemoveRange(id)
+            })
+          }
           commentCountByRangeId={commentCountByRangeId}
           onOpenHighlightComments={onOpenHighlightComments}
           onDeleteRect={onRemoveRect}

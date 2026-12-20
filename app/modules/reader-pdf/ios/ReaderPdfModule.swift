@@ -145,6 +145,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private lazy var inkPan = UIPanGestureRecognizer(target: self, action: #selector(drawInk(_:)))
   private var closing = false
   private var updatingGeometry = false
+  private var positionFrozen = false
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -251,6 +252,21 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       switch type {
       case "close": reset(); closing = true; return
       case "cancel": cancelSelection(); cancelRectangle(); cancelInk()
+      case "freezePosition":
+        guard document != nil else { error("INVALID_TARGET", request); return }
+        cancelSelection(); cancelRectangle(); cancelInk()
+        positionFrozen = true
+        updatingGeometry = true
+        scroll.isScrollEnabled = false
+        scroll.pinchGestureRecognizer?.isEnabled = false
+        scroll.setContentOffset(viewportGeometry.clampedOffset(scroll.contentOffset), animated: false)
+        updatingGeometry = false
+        updateVisible(positionRequest: request)
+        return
+      case "resumePosition":
+        positionFrozen = false
+        scroll.isScrollEnabled = true
+        scroll.pinchGestureRecognizer?.isEnabled = true
       case "restoreComplete":
         restoreComplete = true
         emit(["type":"restored", "pageNumber":visiblePage()]); emitReady()
@@ -264,8 +280,10 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
         }) else { error("INVALID_TARGET",request); return }
         cancelSelection(); pages = requested; crops = values; layoutPages()
       case "scale":
+        guard !positionFrozen else { error("CANCELLED", request); return }
         if let scale = c["value"] as? Double, scale.isFinite { setZoomKeepingCenter(CGFloat(min(2,max(0.5,scale)))) }
       case "navigate":
+        guard !positionFrozen else { error("CANCELLED", request); return }
         guard let n = c["pageNumber"] as? Int, let frame = frames[n], let slot = slots[n] else { error("INVALID_TARGET",request); return }
         var y = slot.minY
         if let offset = c["offset"] as? Int {
@@ -277,7 +295,8 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
           // would reopen a saved position with a different denominator.
           y = slot.minY + frame.height * CGFloat(min(100, max(0, percentage))) / 100
         }
-        navigate(to: y)
+        navigate(to: y, positionRequest: request)
+        return
       case "text":
         let retain = Set(c["retain"] as? [Int] ?? [])
         let source = c["source"] as? String ?? "unknown"
@@ -358,6 +377,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   }
   private func reset() {
     updatingGeometry = true
+    positionFrozen = false
     sourceEpoch = UUID()
     cancelSelection(); previewQueue.cancelAllOperations(); previewCache.removeAllObjects(); textTextures.removeAllObjects()
     pageViews.values.forEach { $0.superview?.removeFromSuperview() }; pageViews.removeAll()
@@ -367,6 +387,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     cancelInk(); strokes = []; strokeLayers.forEach { $0.removeFromSuperlayer() }; strokeLayers = []
     document = nil; pages = []; frames = [:]; text = [:]; crops = [:]; seen = []
     start = nil; end = nil; firstDisplayed = false; restoreComplete = false; revision = 0
+    scroll.pinchGestureRecognizer?.isEnabled = true
     scroll.setZoomScale(1,animated:false)
     setUnzoomedContentSize(.zero)
     scroll.contentInset = .zero; scroll.contentOffset = .zero
@@ -396,12 +417,15 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     // Seed UIScrollView at scale one. UIKit owns contentSize during zooming.
     scroll.contentSize = size
   }
-  private func navigate(to y: CGFloat) {
+  private func navigate(to y: CGFloat, positionRequest: String? = nil, userInitiated: Bool = false) {
+    guard !positionFrozen else { return }
     scroll.layoutIfNeeded()
     let viewport = viewportGeometry
     let target = viewport.offset(keeping: CGPoint(x: 0, y: y), at: .zero)
+    updatingGeometry = true
     scroll.setContentOffset(target, animated: false)
-    updateVisible()
+    updatingGeometry = false
+    updateVisible(positionRequest: positionRequest, userInitiated: userInitiated)
   }
   private func setZoomKeepingCenter(_ zoom: CGFloat) {
     let previous = viewportGeometry
@@ -443,7 +467,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private func visiblePage() -> Int {
     viewportGeometry.page(atTopOf: pages.compactMap { n in slots[n].map { (number: n, rect: $0) } }) ?? 1
   }
-  private func updateVisible() {
+  private func updateVisible(positionRequest: String? = nil, userInitiated: Bool = false) {
     guard !updatingGeometry, let doc = document else { return }
     let viewport = scroll.convert(scroll.bounds,to:content)
     let visible = pages.filter { slots[$0]?.intersects(viewport) == true }
@@ -497,14 +521,20 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
       return ["pageNumber":n,"width":frame.width,"height":frame.height,"rotation":page.rotation,
               "crop":crops[String(n)] ?? crops["page-\(n)"] ?? [:],"pageToViewport":[scale,0,0,scale,origin.x,origin.y],"geometryRevision":revision]
     }
-    emit(["type":"geometry","pages":geometry,"geometryRevision":revision]); updateSelection(); updateAnnotations(); updateRects(); updateStrokes()
+    emit(["type":"geometry","pages":geometry,"geometryRevision":revision,"userInitiated":userInitiated])
+    if let request = positionRequest {
+      emit(["type":"complete","requestId":request,"positionGeometry":geometry])
+    }
+    updateSelection(); updateAnnotations(); updateRects(); updateStrokes()
   }
   private func emitReady() { if firstDisplayed && restoreComplete { emit(["type":"ready","pageNumber":visiblePage()]) } }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { previewQueue.isSuspended = true }
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { if !decelerate { previewQueue.isSuspended = false } }
   func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { previewQueue.isSuspended = false }
-  func scrollViewDidScroll(_ scrollView: UIScrollView) { updateVisible() }
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    updateVisible(userInitiated: scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating)
+  }
   func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
     guard !updatingGeometry else { return }
     updatingGeometry = true
@@ -559,12 +589,12 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private func cancelRectangle() {
     drawingPage = nil; drawingOrigin = nil
     rectPreview.path = nil; rectPreview.isHidden = true
-    scroll.isScrollEnabled = true
+    scroll.isScrollEnabled = !positionFrozen
   }
   private func cancelInk() {
     strokePage = nil; strokePoints = []
     inkPreview.path = nil; inkPreview.isHidden = true
-    scroll.isScrollEnabled = true
+    scroll.isScrollEnabled = !positionFrozen
   }
   /// The single scale-one conversion used by both tools: viewport point →
   /// scroll content point, then page-local by removing the page frame origin.
@@ -757,6 +787,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     CATransaction.commit()
   }
   override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    guard !positionFrozen else { return false }
     // A drawing tool owns single-finger input; read-only mode keeps every
     // existing gesture unchanged.
     if recognizer === rectPan { return tool == "rectangle" }
@@ -829,7 +860,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
   private func stopSelection(notify: Bool) {
     if let previous = beforeDrag { start = previous.0; end = previous.1; activeRangeId = beforeRangeId }
     beforeDrag = nil; fixed = nil; pointer = nil; timer?.invalidate(); timer = nil
-    lens.isHidden = true; scroll.isScrollEnabled = true; updateSelection(); if notify { emit(["type":"cancelled"]) }
+    lens.isHidden = true; scroll.isScrollEnabled = !positionFrozen; updateSelection(); if notify { emit(["type":"cancelled"]) }
   }
   private func sendSelection(_ phase: String) {
     guard let s = start, let e = end, s != e, let r = boundaryPoint(e) else { return }
@@ -872,7 +903,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate, UIGestureRecognizerDe
     if let action = annotation.action as? PDFActionGoTo {
       guard let targetPage = action.destination.page else { return }
       let target = doc.index(for:targetPage)+1
-      if let slot = slots[target] { navigate(to: slot.minY) }
+      if let slot = slots[target] { navigate(to: slot.minY, userInitiated: true) }
     } else if let action = annotation.action as? PDFActionURL, let url = action.url,
               ["https","http"].contains(url.scheme?.lowercased() ?? "") { emit(["type":"link","url":url.absoluteString]) }
   }

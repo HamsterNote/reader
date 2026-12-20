@@ -132,6 +132,8 @@ export interface ReaderSelectionRef {
   confirmRect: () => void
   /** 清除所有页面的高亮和选区状态。 */
   clear: () => void
+  /** Delete a saved highlight group through the active viewer's history. */
+  removeRange?: (id: string) => boolean
   /** 滚动视图到指定 range（按 range id 查找）。实现细节留给 Reader 内部。 */
   scrollToRange: (id: string) => void
   /** 滚动视图到指定矩形框选（按 rect id 查找）。实现细节留给 Reader 内部。 */

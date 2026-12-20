@@ -39,7 +39,13 @@ import type { BridgeRestorePayload } from '../src/bridge/protocol'
 import { createReaderHostSession } from '../src/host/readerHostSession'
 import { createReaderSnapshotCoordinator } from '../src/host/readerSnapshotCoordinator'
 import { createWebBridgeClient } from '../webview/src/bridgeClient'
-import { useAnnotationHistory } from '../src/components/Reader/useAnnotationHistory'
+import {
+  AnnotationHistoryContext,
+  PdfAnnotationHistoryContext,
+  useAnnotationHistory
+} from '../src/components/Reader/useAnnotationHistory'
+import { IntermediateDocumentTextViewer } from '../src/components/IntermediateDocumentViewer/IntermediateDocumentTextViewer'
+import { DefaultHighlightPopover } from '../src/components/DefaultPopover'
 import { createNativeCommentController } from '../src/nativePdf/commentController'
 import type { ReaderComment } from '../src/types/comments'
 import type {
@@ -60,7 +66,12 @@ import * as pdfRouting from '../src/nativePdf/routing'
 import { stageReaderDocument } from '../app/src/native/webAssets'
 import { pickLegacyJsonAndImport } from '../app/src/native/documents'
 import { createDocumentFileId } from '../src/host/fileIdentity'
-import type { ReaderSelectionRange } from '../src/types/selection'
+import type {
+  ReaderSelectionRange,
+  ReaderSelectionRef
+} from '../src/types/selection'
+import { crossPageDocument, crossPageRange } from './fixtures/pdf-cross-page'
+import { mockElementSize, resizeObserverMock } from './setup'
 
 type TestBinding = {
   readonly identity: PdfIdentity
@@ -490,18 +501,31 @@ function nativeIdentity(): PdfIdentity {
   ) as PdfIdentity
 }
 
-async function drainCommands(identity: PdfIdentity) {
+async function drainCommands(
+  identity: PdfIdentity,
+  acknowledgePosition = false
+) {
   const completed = new Set<string>()
   for (let index = 0; index < 40; index++) {
     const command = host.native.command as PdfCommand | null
     if (!command || completed.has(command.requestId)) return
     completed.add(command.requestId)
+    if (acknowledgePosition && command.type === 'restoreComplete') {
+      await emitFor(identity, { ...identity, type: 'displayed', pageNumber: 1 })
+      await emitFor(identity, { ...identity, type: 'restored', pageNumber: 1 })
+    }
+    const position =
+      command.type === 'navigate' && acknowledgePosition
+        ? geometryEvent(identity, command.pageNumber)
+        : undefined
     await act(async () => {
       host.native.onPdfEvent({
         nativeEvent: {
           ...identity,
           type: 'complete',
-          requestId: command.requestId
+          requestId: command.requestId,
+          positionGeometry:
+            position?.type === 'geometry' ? position.pages : undefined
         }
       })
     })
@@ -527,14 +551,17 @@ async function drainPaneCommands(identity: PdfIdentity) {
   throw new Error('native pane command queue did not drain')
 }
 
-async function loadNative(pageCount = 200): Promise<PdfIdentity> {
+async function loadNative(
+  pageCount = 200,
+  acknowledgePosition = false
+): Promise<PdfIdentity> {
   const identity = nativeIdentity()
   await act(async () => {
     host.native.onPdfEvent({
       nativeEvent: { ...identity, type: 'loaded', pageCount }
     })
   })
-  await drainCommands(identity)
+  await drainCommands(identity, acknowledgePosition)
   return identity
 }
 
@@ -746,6 +773,207 @@ describe('same-pane renderer handoff preserves V5 data and in-memory history', (
       await screen.findByTestId('web-reader')
     }
   }
+
+  it.each(['edit', 'delete'] as const)(
+    'replays a saved cross-page Text highlight %s locally and after a PDFKit handoff',
+    async (action) => {
+      const document = makeRecord(`f_${'9'.repeat(32)}`)
+      const base = restoreReaderSnapshot(document.snapshot.data)
+      const original = crossPageRange(false)
+      const ranges =
+        action === 'edit'
+          ? [original]
+          : [
+              {
+                ...original,
+                end: { selectionId: 'page-1', offset: 8 },
+                text: 'previous'
+              },
+              {
+                ...original,
+                id: 'saved-fragment',
+                start: { selectionId: 'page-2', offset: 0 },
+                text: 'abcdefg',
+                selectionGroup: { id: 'logical', index: 1 }
+              }
+            ]
+      const initial = { ...base, data: { renderMode: 'text' as const, ranges } }
+      const store = await startText({
+        ...document,
+        snapshot: {
+          ...document.snapshot,
+          data: serializeReaderSnapshot(initial)
+        }
+      })
+      const ref = createRef<ReaderSelectionRef>()
+      const source = crossPageDocument(false)
+      const onUpdateRange = vi.fn()
+      const onRemoveRange = vi.fn()
+      let getHistory:
+        | (() => ReturnType<
+            ReturnType<typeof useAnnotationHistory>['getHistory']
+          >)
+        | undefined
+      const web = await connectTextBridge(store, () => getHistory?.())
+      function Text() {
+        const [shown, setShown] = useState(ranges)
+        const history = useAnnotationHistory({
+          enabled: true,
+          initialValue: {
+            ranges,
+            rects: [],
+            selectedRangeId: original.id,
+            selectedRectId: null
+          },
+          onChange: (next) => {
+            setShown(next.ranges)
+            web.client.sendChange(
+              serializeReaderSnapshot({
+                ...initial,
+                data: { ...initial.data, ranges: next.ranges }
+              })
+            )
+          }
+        })
+        useEffect(() => {
+          getHistory = history.getHistory
+        }, [history])
+        return (
+          <PdfAnnotationHistoryContext.Provider value={{}}>
+            <AnnotationHistoryContext.Provider value={history}>
+              <IntermediateDocumentTextViewer
+                document={source}
+                isPdf
+                overlayRectType='px'
+                textReadingProgress={{ currentPageNumber: 2 }}
+                ranges={shown}
+                selectedRangeId={original.id}
+                selectionRef={ref}
+                onLinkedDataChange={(next) => setShown(next.items)}
+                onUpdateRange={onUpdateRange}
+                onRemoveRange={onRemoveRange}
+              />
+              {action === 'delete' && (
+                <DefaultHighlightPopover
+                  highlightColor={undefined}
+                  selectionRef={ref}
+                  selectedRangeId={original.id}
+                  ranges={shown}
+                  onRemoveRange={onRemoveRange}
+                />
+              )}
+            </AnnotationHistoryContext.Provider>
+          </PdfAnnotationHistoryContext.Provider>
+        )
+      }
+      const local = render(<Text />)
+      const viewer = screen.getByTestId('intermediate-document-text-viewer')
+      await act(async () => {
+        mockElementSize(viewer, { width: 600, height: 400 })
+        resizeObserverMock.trigger(viewer)
+      })
+      await screen.findByText('abcdefg')
+      if (action === 'edit') {
+        const rectsDescriptor = Object.getOwnPropertyDescriptor(
+          Range.prototype,
+          'getClientRects'
+        )
+        const caretDescriptor = Object.getOwnPropertyDescriptor(
+          window.document,
+          'caretRangeFromPoint'
+        )
+        try {
+          Object.defineProperty(Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: () => [new DOMRect(40, 100, 70, 20)]
+          })
+          const handle = await screen.findByRole('button', {
+            name: '调整高亮终点'
+          })
+          const lastText = viewer.querySelector(
+            '.hsn-selection-content [data-selection-start-offset]'
+          )!.firstChild!
+          const caret = window.document.createRange()
+          caret.setStart(lastText, 6)
+          caret.collapse(true)
+          Object.defineProperty(window.document, 'caretRangeFromPoint', {
+            configurable: true,
+            value: () => caret
+          })
+          handle.setPointerCapture = vi.fn()
+          fireEvent.pointerDown(handle, {
+            pointerId: 1,
+            pointerType: 'mouse',
+            button: 0
+          })
+          fireEvent.pointerUp(window.document, {
+            pointerId: 1,
+            clientX: 100,
+            clientY: 110
+          })
+          expect(onUpdateRange).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              end: { selectionId: 'page-2', offset: 6 }
+            })
+          )
+        } finally {
+          if (rectsDescriptor)
+            Object.defineProperty(
+              Range.prototype,
+              'getClientRects',
+              rectsDescriptor
+            )
+          else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+          if (caretDescriptor)
+            Object.defineProperty(
+              window.document,
+              'caretRangeFromPoint',
+              caretDescriptor
+            )
+          else Reflect.deleteProperty(window.document, 'caretRangeFromPoint')
+        }
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: '删除' }))
+        expect(onRemoveRange.mock.calls).toEqual([
+          ['saved'],
+          ['saved-fragment']
+        ])
+      }
+      expect(ref.current?.getAnnotationHistoryState()).toMatchObject({
+        pastCount: 1,
+        futureCount: 0
+      })
+      expect(await web.client.flushPending()).toBe(true)
+      const read = async () =>
+        restoreReaderSnapshot((await store.get(document.fileId))!.snapshot.data)
+          .data.ranges
+      const changed = await read()
+      expect(changed).toEqual(
+        action === 'edit'
+          ? [
+              expect.objectContaining({
+                id: 'saved',
+                end: { selectionId: 'page-2', offset: 6 }
+              })
+            ]
+          : []
+      )
+      act(() => expect(ref.current?.undo()).toBe(true))
+      expect(await web.client.flushPending()).toBe(true)
+      expect(await read()).toEqual(ranges)
+      act(() => expect(ref.current?.redo()).toBe(true))
+      expect(await web.client.flushPending()).toBe(true)
+      expect(await read()).toEqual(changed)
+
+      await switchMode('Layout')
+      local.unmount()
+      expect(await read()).toEqual(changed)
+      await act(async () => fireEvent.click(screen.getByText('撤销标注')))
+      expect(await read()).toEqual(ranges)
+      await act(async () => fireEvent.click(screen.getByText('重做')))
+      expect(await read()).toEqual(changed)
+    }
+  )
 
   it('undoes and redoes a two-page Text highlight in PDFKit, then returns its history to Text', async () => {
     const document = makeRecord(`f_${'7'.repeat(32)}`)
@@ -966,7 +1194,7 @@ describe('iOS native default entry (S01/S11/S13)', () => {
       alertButton('重试旧 Web 保存').onPress?.()
     })
     await screen.findByTestId('native-pdf-view')
-    await loadNative()
+    await loadNative(200, true)
     await waitForNativeReady()
     await waitFor(() =>
       expect(

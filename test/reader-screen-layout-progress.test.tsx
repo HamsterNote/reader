@@ -33,6 +33,7 @@ import type {
   PdfCanonicalPage,
   PdfCommand,
   PdfEvent,
+  PdfGeometry,
   PdfIdentity
 } from '../src/nativePdf/contracts'
 import { NATIVE_SAVE_DRAIN_TIMEOUT_MS } from '../src/nativePdf/persistence'
@@ -229,23 +230,42 @@ async function emit(
   })
 }
 
-async function drainCommands(identity: PdfIdentity, simulateLayout = false) {
+async function acknowledgeCommand(
+  identity: PdfIdentity,
+  command: PdfCommand,
+  simulateLayout: boolean
+) {
+  let positionGeometry: PdfGeometry[] | undefined
+  if (simulateLayout && command.type === 'layout') await move(identity, 0)
+  if (simulateLayout && command.type === 'navigate') {
+    const percentage =
+      command.offset === nextAnchor.offset
+        ? 65
+        : (command.verticalPercentage ?? 0)
+    await move(identity, percentage)
+    positionGeometry = geometry(percentage)
+  }
+  await emit(identity, {
+    type: 'complete',
+    requestId: command.requestId,
+    positionGeometry
+  })
+}
+
+async function drainCommands(
+  identity: PdfIdentity,
+  simulateLayout = false,
+  stopBeforeFreeze = false
+) {
   const commands: PdfCommand[] = []
   const seen = new Set<string>()
   for (let i = 0; i < 40; i++) {
     const command = nativeCommand()
     if (!command || seen.has(command.requestId)) return commands
+    if (stopBeforeFreeze && command.type === 'freezePosition') return commands
     commands.push(command)
     seen.add(command.requestId)
-    if (
-      simulateLayout &&
-      (command.type === 'layout' || command.type === 'navigate')
-    ) {
-      const percentage =
-        command.type === 'navigate' ? command.verticalPercentage : 0
-      await move(identity, percentage ?? 0)
-    }
-    await emit(identity, { type: 'complete', requestId: command.requestId })
+    await acknowledgeCommand(identity, command, simulateLayout)
   }
   throw new Error('PDFKit command queue did not drain')
 }
@@ -267,21 +287,41 @@ async function loadNative(simulateLayout = false) {
   return { identity, commands }
 }
 
-async function move(identity: PdfIdentity, percent: number) {
+function geometry(percent: number): PdfGeometry[] {
+  return [
+    {
+      pageNumber: 1,
+      width: 800,
+      height: 1000,
+      rotation: 0,
+      crop: {},
+      pageToViewport: [1, 0, 0, 1, 0, -10 * percent],
+      geometryRevision: 1
+    }
+  ]
+}
+
+async function confirmStoppedPosition(identity: PdfIdentity, percent: number) {
+  await drainCommands(identity, false, true)
+  const command = nativeCommand()!
+  expect(command.type).toBe('freezePosition')
+  await emit(identity, {
+    type: 'complete',
+    requestId: command.requestId,
+    positionGeometry: geometry(percent)
+  })
+}
+
+async function move(
+  identity: PdfIdentity,
+  percent: number,
+  userInitiated = false
+) {
   await emit(identity, {
     type: 'geometry',
     geometryRevision: 1,
-    pages: [
-      {
-        pageNumber: 1,
-        width: 800,
-        height: 1000,
-        rotation: 0,
-        crop: {},
-        pageToViewport: [1, 0, 0, 1, 0, -10 * percent],
-        geometryRevision: 1
-      }
-    ]
+    pages: geometry(percent),
+    userInitiated
   })
 }
 
@@ -454,6 +494,7 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
     await act(async () => {
       close = ref.current!.close()
     })
+    await confirmStoppedPosition(identity, 35)
     await advance(NATIVE_SAVE_DRAIN_TIMEOUT_MS)
     await expect(close).resolves.toMatchObject({ status: 'unconfirmed' })
     expect(screen.getByTestId('pdfkit')).toBeVisible()
@@ -465,10 +506,10 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
     expect(snapshot().data.layoutReadingProgress).toEqual(originalPosition)
     expect(original()).toBe(originalBytes)
     await act(async () => {
-      await expect(ref.current!.close()).resolves.toMatchObject({
-        status: 'closed'
-      })
+      close = ref.current!.close()
     })
+    await confirmStoppedPosition(identity, 70)
+    await expect(close).resolves.toMatchObject({ status: 'closed' })
     expect(snapshot().data.layoutReadingProgress).toEqual({
       pageNumber: 1,
       verticalPercentage: 70
@@ -480,9 +521,44 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
     expect(screen.queryByTestId('pdfkit')).toBeNull()
   })
 
-  it.each([false, true])(
-    'switches to Text and returns to the newest position (text layer=%s)',
-    async (withText) => {
+  it('writes a late stopped geometry and waits for its ACK on the first close', async () => {
+    const { ref, write, snapshot, commits } = await mountReader()
+    const { identity } = await loadNative()
+    await move(identity, 35)
+    const held = deferred()
+    const storageWrite = write.getMockImplementation()!
+    write.mockImplementation(async (key, value) => {
+      if (key === snapshotKey) await held.promise
+      return storageWrite(key, value)
+    })
+    let close!: ReturnType<ReaderScreenHandle['close']>
+    await act(async () => {
+      close = ref.current!.close()
+    })
+    expect(nativeCommand()?.type).toBe('freezePosition')
+    await move(identity, 54, true)
+    await advance(SAVE_DEBOUNCE_MS)
+    expect(commits()).toHaveLength(0)
+    await confirmStoppedPosition(identity, 70)
+    expect(commits()).toHaveLength(1)
+    expect(snapshot().data.layoutReadingProgress).toEqual(originalPosition)
+    expect(screen.getByTestId('pdfkit')).toBeVisible()
+    await act(async () => held.resolve())
+    await expect(close).resolves.toMatchObject({ status: 'closed' })
+    expect(snapshot().data.layoutReadingProgress).toEqual({
+      pageNumber: 1,
+      verticalPercentage: 70
+    })
+    expect(screen.queryByTestId('pdfkit')).toBeNull()
+  })
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true]
+  ])(
+    'retains confirmed progress during the Text→Layout handoff (text=%s, user scroll=%s)',
+    async (withText, userScroll) => {
       const { ref, store, write, snapshot, commits } = await mountReader()
       const layout = await loadNative()
       const canonical = withText
@@ -503,6 +579,7 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
         return storageWrite(key, value)
       })
       await act(async () => ref.current!.toggleLayout())
+      await confirmStoppedPosition(layout.identity, 35)
       if (withText) {
         expect(commits()).toHaveLength(0)
         expect(screen.getByTestId('pdfkit')).toBeVisible()
@@ -554,20 +631,39 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
       ).toMatchObject([
         { pageNumber: 1, verticalPercentage: withText ? 35 : 57 }
       ])
-      // The target page may paint and scroll to the fallback before the
-      // popover WebView has finished extracting canonical text.
+      const writesAfterHandoff = commits().length
+      await move(returned.identity, withText ? 35 : 57)
       await advance(2100)
+      if (withText) {
+        expect(commits()).toHaveLength(writesAfterHandoff)
+        expect(snapshot().data.renderMode).toBe('text')
+        expect(snapshot().data.layoutReadingProgress).toEqual({
+          pageNumber: 1,
+          verticalPercentage: 35
+        })
+      }
+      if (userScroll) {
+        await move(returned.identity, 72, true)
+        await advance(SAVE_DEBOUNCE_MS)
+        expect(snapshot().data.renderMode).toBe('layout')
+        expect(snapshot().data.layoutReadingProgress).toEqual({
+          pageNumber: 1,
+          verticalPercentage: 72
+        })
+      }
       await publishCanonical(returned.identity, canonical)
-      const commands = await drainCommands(returned.identity)
+      const commands = await drainCommands(returned.identity, true)
       expect(
         commands.filter((command) => command.type === 'navigate')
       ).toMatchObject(
-        withText ? [{ pageNumber: 1, offset: nextAnchor.offset }] : []
+        withText && !userScroll
+          ? [{ pageNumber: 1, offset: nextAnchor.offset }]
+          : []
       )
-      expect(snapshot().data.renderMode).toBe('layout')
-      const restoredPercentage = withText ? 65 : 57
-      await move(returned.identity, restoredPercentage)
       await advance(SAVE_DEBOUNCE_MS)
+      expect(snapshot().data.renderMode).toBe('layout')
+      const anchoredPercentage = withText ? 65 : 57
+      const restoredPercentage = userScroll ? 72 : anchoredPercentage
       expect(snapshot().data.layoutReadingProgress).toEqual({
         pageNumber: 1,
         verticalPercentage: expect.closeTo(restoredPercentage, 8)
