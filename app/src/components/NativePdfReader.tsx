@@ -808,7 +808,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     const restoreAnchor = useRef<
       | {
           anchor: ReaderTextAnchor
-          expiresAt: number
+          fallbackRequest: string
           positionKey?: string
         }
       | undefined
@@ -1753,8 +1753,6 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         const key = nativeProgressKey(progress)
         if (restore.positionKey && restore.positionKey !== key)
           restoreAnchor.current = undefined
-        else if (progress.pageNumber === restore.anchor.pageNumber)
-          restore.positionKey = key
       }
       if (progress && activePane.current && guard.ready && canSubmit())
         progressSave.schedule(progress, flushNativeProgress)
@@ -1771,12 +1769,9 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
       )
       if (!target || !allowed.includes(target.pageNumber)) return
       const { anchor, ...position } = target
-      enqueue({ type: 'navigate', ...position })
+      const fallbackRequest = enqueue({ type: 'navigate', ...position })
       if (anchor) {
-        restoreAnchor.current = {
-          anchor,
-          expiresAt: Date.now() + NATIVE_POSITION_TEXT_TIMEOUT_MS
-        }
+        restoreAnchor.current = { anchor, fallbackRequest }
         alignRestoredAnchor(positionText.current.get(anchor.pageNumber))
       }
     }
@@ -1802,7 +1797,7 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
     }
     function alignRestoredAnchor(canonical?: PdfCanonicalPage) {
       const pending = restoreAnchor.current
-      if (!pending || pending.expiresAt < Date.now()) return
+      if (!pending) return
       const { anchor } = pending
       const offset = canonical?.boundaries.find(
         (boundary) =>
@@ -1880,6 +1875,13 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
           'requestId' in event &&
           event.requestId === inFlight.current?.requestId
         ) {
+          const restore = restoreAnchor.current
+          if (restore?.fallbackRequest === event.requestId) {
+            const position = currentNativePosition()
+            if (event.type === 'complete' && position)
+              restore.positionKey = nativeProgressKey(position)
+            else if (event.type === 'error') restoreAnchor.current = undefined
+          }
           inFlight.current = null
           pump()
         }

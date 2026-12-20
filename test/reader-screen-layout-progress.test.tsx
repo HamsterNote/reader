@@ -229,7 +229,7 @@ async function emit(
   })
 }
 
-async function drainCommands(identity: PdfIdentity) {
+async function drainCommands(identity: PdfIdentity, simulateLayout = false) {
   const commands: PdfCommand[] = []
   const seen = new Set<string>()
   for (let i = 0; i < 40; i++) {
@@ -237,12 +237,20 @@ async function drainCommands(identity: PdfIdentity) {
     if (!command || seen.has(command.requestId)) return commands
     commands.push(command)
     seen.add(command.requestId)
+    if (
+      simulateLayout &&
+      (command.type === 'layout' || command.type === 'navigate')
+    ) {
+      const percentage =
+        command.type === 'navigate' ? command.verticalPercentage : 0
+      await move(identity, percentage ?? 0)
+    }
     await emit(identity, { type: 'complete', requestId: command.requestId })
   }
   throw new Error('PDFKit command queue did not drain')
 }
 
-async function loadNative() {
+async function loadNative(simulateLayout = false) {
   const command = nativeCommand()!
   expect(command?.type).toBe('open')
   const { fileId, paneId, sessionId, generation } = command
@@ -253,7 +261,7 @@ async function loadNative() {
     } as Parameters<NonNullable<ReaderPdfViewProps['onLayout']>>[0])
   )
   await emit(identity, { type: 'loaded', pageCount: 3 })
-  const commands = await drainCommands(identity)
+  const commands = await drainCommands(identity, simulateLayout)
   await emit(identity, { type: 'displayed', pageNumber: 1 })
   await emit(identity, { type: 'restored', pageNumber: 1 })
   return { identity, commands }
@@ -540,12 +548,15 @@ describe('PDFKit Layout progress at the ReaderScreen entry', () => {
         )
       })
       await act(async () => ref.current!.toggleLayout())
-      const returned = await loadNative()
+      const returned = await loadNative(true)
       expect(
         returned.commands.filter((command) => command.type === 'navigate')
       ).toMatchObject([
         { pageNumber: 1, verticalPercentage: withText ? 35 : 57 }
       ])
+      // The target page may paint and scroll to the fallback before the
+      // popover WebView has finished extracting canonical text.
+      await advance(2100)
       await publishCanonical(returned.identity, canonical)
       const commands = await drainCommands(returned.identity)
       expect(
