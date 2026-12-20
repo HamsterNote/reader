@@ -45,6 +45,7 @@ import type {
 } from 'react'
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -52,6 +53,10 @@ import {
   useRef,
   useState
 } from 'react'
+import {
+  AnnotationHistoryContext,
+  PdfAnnotationHistoryContext
+} from '../Reader/useAnnotationHistory'
 
 import type { ReaderFontScale } from '../../types/fontScale'
 import type {
@@ -2992,6 +2997,11 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
     [onSelect]
   )
 
+  const pdfHistoryHandoff = useContext(PdfAnnotationHistoryContext)
+  const inheritedAnnotationHistory = useContext(AnnotationHistoryContext)
+  const textAnnotationHistory = pdfHistoryHandoff
+    ? inheritedAnnotationHistory
+    : null
   const emitPendingLinkedHighlights = useCallback(
     (ranges: ReaderSelectionRange[]) => {
       const pendingOperation = pendingLinkedHighlightOperationRef.current
@@ -2999,13 +3009,30 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
       const added = ranges.filter((range) => !pendingOperation.has(range.id))
       if (added.length === 0) return
       pendingLinkedHighlightOperationRef.current = null
-      for (const range of added) {
-        if (emittedLinkedHighlightRangeIdsRef.current.has(range.id)) continue
+      const newRanges = added.filter(
+        (range) => !emittedLinkedHighlightRangeIdsRef.current.has(range.id)
+      )
+      if (textAnnotationHistory && newRanges.length) {
+        const present = textAnnotationHistory.getPresent()
+        const addedIds = new Set(newRanges.map((range) => range.id))
+        textAnnotationHistory.setCheckpoint(
+          {
+            ...present,
+            ranges: [
+              ...present.ranges.filter((range) => !addedIds.has(range.id)),
+              ...newRanges
+            ],
+            selectedRangeId: newRanges[0]!.id
+          },
+          'highlight'
+        )
+      }
+      for (const range of newRanges) {
         emittedLinkedHighlightRangeIdsRef.current.add(range.id)
         onHighlight?.(range)
       }
     },
-    [onHighlight]
+    [onHighlight, textAnnotationHistory]
   )
 
   const toTextRanges = useCallback(
@@ -3440,16 +3467,18 @@ function TextViewer(props: IntermediateDocumentTextViewerProps) {
       clear: clearSelections,
       scrollToRange,
       scrollToRect: () => {},
-      undo: () => false,
-      redo: () => false,
-      canUndo: () => false,
-      canRedo: () => false,
-      getAnnotationHistoryState: () => DISABLED_ANNOTATION_HISTORY_STATUS,
+      undo: () => textAnnotationHistory?.undo().applied ?? false,
+      redo: () => textAnnotationHistory?.redo().applied ?? false,
+      canUndo: () => textAnnotationHistory?.getStatus().canUndo ?? false,
+      canRedo: () => textAnnotationHistory?.getStatus().canRedo ?? false,
+      getAnnotationHistoryState: () =>
+        textAnnotationHistory?.getStatus() ??
+        DISABLED_ANNOTATION_HISTORY_STATUS,
       scrollToPosition: ({ y }) => {
         scrollContainerRef.current?.scrollTo?.({ top: y, behavior: 'auto' })
       }
     }),
-    [clearSelections, highlightSelection, scrollToRange]
+    [clearSelections, highlightSelection, scrollToRange, textAnnotationHistory]
   )
 
   const syncForwardedSelectionRef = useCallback(() => {

@@ -42,6 +42,10 @@ import type { BridgeCloseResult } from '../../../src/bridge/hostSession'
 import { logNativePdfDiagnostic } from '../../../src/nativePdf/diagnostics'
 import { readerDataFromNativeSnapshot } from '../../../src/nativePdf/hostProgress'
 import {
+  nativeAnnotationControllerStore,
+  type PdfAnnotationHistory
+} from '../../../src/nativePdf/annotationController'
+import {
   isLocalIosPdf,
   usesNativePdfLayout
 } from '../../../src/nativePdf/routing'
@@ -282,6 +286,7 @@ function ReaderScreenSession({
   const [nativePdf, setNativePdf] = useState(initialNative)
   const [webMounted, setWebMounted] = useState(!initialNative)
   const [webRecord, setWebRecord] = useState(record)
+  const webPdfHistory = useRef<PdfAnnotationHistory | undefined>(undefined)
   const [importing, setImporting] = useState(false)
   const [, setHandoffVersion] = useState(0)
   const [nativeRefreshToken, setNativeRefreshToken] = useState(0)
@@ -490,6 +495,19 @@ function ReaderScreenSession({
     )
   }
 
+  function mountNativeWithHistory(
+    identity: PdfIdentity,
+    history: PdfAnnotationHistory | undefined
+  ): void {
+    if (history) {
+      nativeAnnotationControllerStore
+        .get(identity.fileId, undefined, store, identity.paneId)
+        .replaceHistory(history)
+    }
+    setNativePdf(true)
+    setNativeRefreshToken((value) => value + 1)
+  }
+
   async function startWebClose(
     scope: PdfHandoffCoordinator,
     discard = false
@@ -531,9 +549,9 @@ function ReaderScreenSession({
     }
     setWebMounted(false)
     if (scope.snapshot.phase === 'NATIVE_REFRESHING') {
-      setNativePdf(true)
-      setNativeRefreshToken((value) => value + 1)
+      mountNativeWithHistory(identity, result.pdfHistory)
     } else if (scope.snapshot.phase === 'WEB_REFRESHING') {
+      webPdfHistory.current = result.pdfHistory
       await mountFreshWeb(scope)
     } else if (scope.snapshot.phase === 'NATIVE_DRAINING') {
       await startNativeClose(scope)
@@ -595,8 +613,12 @@ function ReaderScreenSession({
       return
     }
     setNativePdf(false)
-    if (scope.snapshot.phase === 'WEB_REFRESHING') await mountFreshWeb(scope)
-    else if (scope.snapshot.phase === 'CLOSED') notifyBack(scope)
+    if (scope.snapshot.phase === 'WEB_REFRESHING') {
+      webPdfHistory.current = nativeAnnotationControllerStore
+        .get(identity.fileId, undefined, store, identity.paneId)
+        .getHistory()
+      await mountFreshWeb(scope)
+    } else if (scope.snapshot.phase === 'CLOSED') notifyBack(scope)
   }
 
   function requestNative(): void {
@@ -700,6 +722,9 @@ function ReaderScreenSession({
   }
   const webHandoff = {
     identity: webIdentity,
+    pdfHistory: isLocalIosPdf(Platform.OS, record)
+      ? { initial: webPdfHistory.current }
+      : undefined,
     canWrite: (identity: PdfIdentity) => coordinator.canAccept(identity),
     assertWriter: (identity: PdfIdentity) => coordinator.assertWriter(identity),
     onReady: (identity: PdfIdentity) => {

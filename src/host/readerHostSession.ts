@@ -7,6 +7,7 @@ import {
   type BridgeCloseResult,
   type BridgeFlushResult,
   type BridgeHostSession,
+  type BridgeHostSessionOptions,
   type BridgeHostSnapshot
 } from '../bridge/hostSession'
 import {
@@ -40,6 +41,7 @@ export type ReaderHostSessionOptions = {
   ) => Promise<void>
   readonly sendToWeb: (message: BridgeMessage) => void
   readonly ocr?: HostOcrOptions
+  readonly pdfHistory?: BridgeHostSessionOptions['pdfHistory']
 }
 
 export type ReaderHostSession = {
@@ -73,7 +75,8 @@ export function createReaderHostSession(
     sessionId: options.sessionId,
     confirmedSnapshot: options.confirmedSnapshot,
     persist: options.persist,
-    send: options.sendToWeb
+    send: options.sendToWeb,
+    pdfHistory: options.pdfHistory
   })
   let disposed = false
   let closing = false

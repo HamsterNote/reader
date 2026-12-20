@@ -16,6 +16,7 @@ import {
 } from '../readingProgress'
 import {
   AnnotationHistoryContext,
+  PdfAnnotationHistoryContext,
   paintingContentKey,
   useAnnotationHistory
 } from './Reader/useAnnotationHistory'
@@ -43,6 +44,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useImperativeHandle,
   useEffect,
   useLayoutEffect,
@@ -51,6 +53,7 @@ import {
   useRef,
   useState
 } from 'react'
+import type { PdfAnnotationHistory } from '../nativePdf/annotationController'
 
 import type {
   ReaderComment,
@@ -196,16 +199,18 @@ type BottomBarHistoryContext = {
   readonly renderMode: ReaderRenderMode
   readonly hasHistoryChangeHandler: boolean
   readonly hasControlledAnnotations: boolean
+  readonly textHistoryEnabled: boolean
 }
 
 const resolveBottomBarHistoryStatus = ({
   status,
   renderMode,
   hasHistoryChangeHandler,
-  hasControlledAnnotations
+  hasControlledAnnotations,
+  textHistoryEnabled
 }: BottomBarHistoryContext): ReaderAnnotationHistoryStatus => {
   const commandsSupported =
-    renderMode === 'layout' &&
+    (renderMode === 'layout' || textHistoryEnabled) &&
     (hasHistoryChangeHandler || !hasControlledAnnotations)
 
   return {
@@ -218,6 +223,7 @@ const resolveBottomBarHistoryStatus = ({
 export type ReaderProgressHandle = {
   readonly flush: () => Promise<void>
   readonly getData: () => ReaderData | undefined
+  readonly getPdfAnnotationHistory?: () => PdfAnnotationHistory
 }
 
 export type ReaderProps = ToolbarFileNavigationProps & {
@@ -1133,14 +1139,6 @@ export function Reader({
     handle?.captureAndPublish?.()
     saves.flush()
   }, [])
-  useImperativeHandle(
-    progressRef,
-    () => ({
-      flush: flushProgress,
-      getData: () => progressControl.current.getData()
-    }),
-    [flushProgress]
-  )
   useEffect(() => {
     const hide = () => {
       if (window.document.visibilityState === 'hidden')
@@ -1180,6 +1178,7 @@ export function Reader({
   )
   const normalizedAnnotationHistory =
     normalizeAnnotationHistoryOptions(annotationHistory)
+  const pdfHistoryHandoff = useContext(PdfAnnotationHistoryContext)
   const drawingInputs = useMemo(() => new Set<() => void>(), [])
   const cancelDrawingInputs = useCallback(() => {
     for (const cancel of drawingInputs) cancel()
@@ -1193,6 +1192,7 @@ export function Reader({
   }
   const history = useAnnotationHistory({
     enabled: normalizedAnnotationHistory.enabled === true,
+    initialHistory: pdfHistoryHandoff?.initial,
     initialValue: {
       ranges: resolvedRanges ?? defaultRanges ?? [],
       rects: resolvedRects ?? [],
@@ -1217,6 +1217,17 @@ export function Reader({
         target.rects.length === 0),
     onApply: applyHistoryPaintings
   })
+  useImperativeHandle(
+    progressRef,
+    () => ({
+      flush: flushProgress,
+      getData: () => progressControl.current.getData(),
+      getPdfAnnotationHistory: pdfHistoryHandoff
+        ? history.getHistory
+        : undefined
+    }),
+    [flushProgress, history, pdfHistoryHandoff]
+  )
   const [historyStatus, setHistoryStatus] = useState(history.getStatus())
   useEffect(() => {
     setHistoryStatus((current) => ({
@@ -1479,6 +1490,7 @@ export function Reader({
   const bottomBarHistoryStatus = resolveBottomBarHistoryStatus({
     status: historyStatus,
     renderMode: resolvedRenderMode,
+    textHistoryEnabled: pdfHistoryHandoff !== null,
     hasHistoryChangeHandler: onAnnotationHistoryChange !== undefined,
     hasControlledAnnotations: [
       resolvedRanges,

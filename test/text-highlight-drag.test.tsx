@@ -7,6 +7,11 @@ import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { IntermediateDocumentTextViewer } from '../src/components/IntermediateDocumentViewer/IntermediateDocumentTextViewer'
+import {
+  AnnotationHistoryContext,
+  PdfAnnotationHistoryContext,
+  useAnnotationHistory
+} from '../src/components/Reader/useAnnotationHistory'
 import type { ReaderHighlightDragHandoff } from '../src/types/highlightDrag'
 import type {
   ReaderSelectionRange,
@@ -91,78 +96,110 @@ afterEach(() => {
 })
 
 describe('Text Mode highlight drag', () => {
-  it('confirms every reordered PDF fragment through the public highlight callback', async () => {
-    const selectionRef = createRef<ReaderSelectionRef>()
-    const onHighlight = vi.fn()
-    const right = {
-      ...makeText(),
-      id: 'right',
-      content: 'Right',
-      polygon: [
-        [60, 20],
-        [100, 20],
-        [100, 36],
-        [60, 36]
-      ]
-    } as IntermediateText
-    const left = { ...makeText(), id: 'left', content: 'Left' }
-    mockTextRangeGeometry()
-    render(
-      <IntermediateDocumentTextViewer
-        document={makeDocument([right, left])}
-        isPdf
-        selectionRef={selectionRef}
-        onHighlight={onHighlight}
-        overlayRectType='px'
-      />
-    )
-    const viewer = screen.getByTestId('intermediate-document-text-viewer')
-    await act(async () =>
-      setScrollContainerSize(viewer, { width: 800, height: 600 })
-    )
-    await screen.findByTestId('intermediate-text-page-1')
-    expect(
-      Array.from(
-        viewer.querySelectorAll('[data-selection-start-offset]'),
-        (element) => element.textContent
-      )
-    ).toEqual(['Left', 'Right'])
-    const selection = getAllSelectionProps()[0]
-    if (!selection.linkedData || !selection.selectionId)
-      throw new Error('Expected linked selection')
-    act(() =>
-      selection.onLinkedDataChange?.({
-        ...selection.linkedData!,
-        activeRange: {
-          ...makeHighlight(),
-          text: 'Left Right',
-          start: { selectionId: selection.selectionId!, offset: 0 },
-          end: { selectionId: selection.selectionId!, offset: 10 }
-        }
-      })
-    )
-    act(() => selectionRef.current?.confirm())
-    const emitted = onHighlight.mock.calls.map(
-      ([range]) => range as ReaderSelectionRange
-    )
-    expect(
-      emitted.map(({ text, start, end }) => ({ text, start, end }))
-    ).toEqual([
-      {
-        text: 'Left',
-        start: { selectionId: 'page-1', offset: 5 },
-        end: { selectionId: 'page-1', offset: 9 }
-      },
-      {
-        text: 'Right',
-        start: { selectionId: 'page-1', offset: 0 },
-        end: { selectionId: 'page-1', offset: 5 }
+  it.each([false, true])(
+    'confirms every reordered PDF fragment through the public highlight callback (host history=%s)',
+    async (hostHistory) => {
+      const selectionRef = createRef<ReaderSelectionRef>()
+      const onHighlight = vi.fn()
+      const onHistoryChange = vi.fn()
+      const right = {
+        ...makeText(),
+        id: 'right',
+        content: 'Right',
+        polygon: [
+          [60, 20],
+          [100, 20],
+          [100, 36],
+          [60, 36]
+        ]
+      } as IntermediateText
+      const left = { ...makeText(), id: 'left', content: 'Left' }
+      mockTextRangeGeometry()
+      const document = makeDocument([right, left])
+      function TextWithHistory() {
+        const history = useAnnotationHistory({
+          enabled: true,
+          initialValue: {
+            ranges: [],
+            rects: [],
+            selectedRangeId: null,
+            selectedRectId: null
+          },
+          onChange: onHistoryChange
+        })
+        return (
+          <PdfAnnotationHistoryContext.Provider value={hostHistory ? {} : null}>
+            <AnnotationHistoryContext.Provider value={history}>
+              <IntermediateDocumentTextViewer
+                document={document}
+                isPdf
+                selectionRef={selectionRef}
+                onHighlight={onHighlight}
+                overlayRectType='px'
+              />
+            </AnnotationHistoryContext.Provider>
+          </PdfAnnotationHistoryContext.Provider>
+        )
       }
-    ])
-    for (const range of emitted)
-      expect(range.rectsBySelectionId['page-1']).not.toHaveLength(0)
-    expect(new Set(emitted.map(({ id }) => id)).size).toBe(2)
-  })
+      render(<TextWithHistory />)
+      const viewer = screen.getByTestId('intermediate-document-text-viewer')
+      await act(async () =>
+        setScrollContainerSize(viewer, { width: 800, height: 600 })
+      )
+      await screen.findByTestId('intermediate-text-page-1')
+      expect(
+        Array.from(
+          viewer.querySelectorAll('[data-selection-start-offset]'),
+          (element) => element.textContent
+        )
+      ).toEqual(['Left', 'Right'])
+      const selection = getAllSelectionProps()[0]
+      if (!selection.linkedData || !selection.selectionId)
+        throw new Error('Expected linked selection')
+      act(() =>
+        selection.onLinkedDataChange?.({
+          ...selection.linkedData!,
+          activeRange: {
+            ...makeHighlight(),
+            text: 'Left Right',
+            start: { selectionId: selection.selectionId!, offset: 0 },
+            end: { selectionId: selection.selectionId!, offset: 10 }
+          }
+        })
+      )
+      act(() => selectionRef.current?.confirm())
+      const emitted = onHighlight.mock.calls.map(
+        ([range]) => range as ReaderSelectionRange
+      )
+      expect(
+        emitted.map(({ text, start, end }) => ({ text, start, end }))
+      ).toEqual([
+        {
+          text: 'Left',
+          start: { selectionId: 'page-1', offset: 5 },
+          end: { selectionId: 'page-1', offset: 9 }
+        },
+        {
+          text: 'Right',
+          start: { selectionId: 'page-1', offset: 0 },
+          end: { selectionId: 'page-1', offset: 5 }
+        }
+      ])
+      for (const range of emitted)
+        expect(range.rectsBySelectionId['page-1']).not.toHaveLength(0)
+      expect(new Set(emitted.map(({ id }) => id)).size).toBe(2)
+      if (hostHistory) {
+        expect(onHistoryChange).toHaveBeenCalledTimes(1)
+        expect(onHistoryChange.mock.calls[0]?.[0].ranges).toEqual(emitted)
+        act(() => expect(selectionRef.current?.undo()).toBe(true))
+        expect(onHistoryChange.mock.calls[1]?.[0].ranges).toEqual([])
+        act(() => expect(selectionRef.current?.redo()).toBe(true))
+        expect(onHistoryChange.mock.calls[2]?.[0].ranges).toEqual(emitted)
+      } else {
+        expect(onHistoryChange).not.toHaveBeenCalled()
+      }
+    }
+  )
 
   it.each([false, true])(
     'keeps stored layout rectangles for unchanged highlights (isPdf=%s)',

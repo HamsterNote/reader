@@ -7,6 +7,7 @@ import {
 } from '../src/workspace/readerFileSession'
 import type { ToolbarFile } from '@hamster-note/painting/toolbar'
 import type { ReaderData } from '../src/types/readerData'
+import { createNativeAnnotationControllerStore } from '../src/nativePdf/annotationController'
 
 const file = (
   key: string,
@@ -351,6 +352,133 @@ describe('pane file transactions', () => {
     expect(right.adapters[0].load).not.toHaveBeenCalled()
     await left.session.dispose()
     await right.session.dispose()
+  })
+  it('isolates parallel same-path PDF sessions across local and cloud storage', async () => {
+    const pool = new ReaderFileResourcePool(2)
+    const left = harness({ pool, pane: 'left' })
+    const right = harness({ pool, pane: 'right', active: false })
+    const stored = new Map<string, ReaderData>([
+      [
+        'local',
+        { layoutReadingProgress: { pageNumber: 4, verticalPercentage: 10 } }
+      ],
+      [
+        'cloud',
+        { layoutReadingProgress: { pageNumber: 7, verticalPercentage: 20 } }
+      ]
+    ])
+    const histories = createNativeAnnotationControllerStore()
+    const saves = vi.fn<ReaderFileHost['save']>(
+      async ({ file, data, persistPosition }) => {
+        stored.set(file.storageId, {
+          ...data,
+          layoutReadingProgress: persistPosition
+            ? data?.layoutReadingProgress
+            : stored.get(file.storageId)?.layoutReadingProgress
+        })
+      }
+    )
+    for (const pane of [left, right]) {
+      vi.mocked(pane.host.save).mockImplementation(saves)
+      Object.assign(pane.adapters[0], {
+        viewProps: async (source: ToolbarFile) => ({
+          data: stored.get(source.storageId)
+        })
+      })
+    }
+    await Promise.all([left.session.open('a'), right.session.open('cloud-a')])
+    const local = left.session.getSnapshot()
+    const cloud = right.session.getSnapshot()
+    expect(local.file).toMatchObject({
+      storageId: 'local',
+      path: '/a',
+      displayName: 'same-name'
+    })
+    expect(cloud.file).toMatchObject({
+      storageId: 'cloud',
+      path: '/a',
+      displayName: 'same-name'
+    })
+    expect(local.sessionId).toBeDefined()
+    expect(cloud.sessionId).toBeDefined()
+    expect(local.sessionId).not.toBe(cloud.sessionId)
+    expect(pool.activeDocuments).toBe(2)
+    expect(left.restored[0]?.layoutReadingProgress?.pageNumber).toBe(4)
+    expect(right.restored[0]?.layoutReadingProgress?.pageNumber).toBe(7)
+
+    const leftHistory = histories.get(
+      local.currentFileKey!,
+      local.data,
+      pool,
+      'left'
+    )
+    const rightHistory = histories.get(
+      cloud.currentFileKey!,
+      cloud.data,
+      pool,
+      'right'
+    )
+    for (const [id, history] of [
+      ['local', leftHistory],
+      ['cloud', rightHistory]
+    ] as const) {
+      history.apply({
+        commitId: 'same-gesture-id',
+        intent: {
+          type: 'rectangle',
+          phase: 'commit',
+          rectId: id,
+          pageNumber: 1,
+          geometryRevision: 1,
+          rect: { x: 1, y: 2, width: 3, height: 4 }
+        }
+      })
+    }
+    expect(leftHistory.undo()).toBe(true)
+    expect(leftHistory.getSnapshot().rects).toEqual([])
+    expect(rightHistory.getSnapshot().rects.map(({ id }) => id)).toEqual([
+      'cloud'
+    ])
+    expect(rightHistory.redo()).toBe(false)
+    expect(leftHistory.redo()).toBe(true)
+    left.setPosition({
+      rects: [...leftHistory.getSnapshot().rects],
+      layoutReadingProgress: { pageNumber: 8, verticalPercentage: 45 }
+    })
+    right.setPosition({
+      rects: [...rightHistory.getSnapshot().rects],
+      layoutReadingProgress: { pageNumber: 9, verticalPercentage: 52 }
+    })
+    expect(
+      await Promise.all([left.session.open('txt'), right.session.open('txt')])
+    ).toEqual([{ status: 'success' }, { status: 'success' }])
+
+    expect(saves).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paneId: 'left',
+        sessionId: local.sessionId,
+        file: local.file,
+        persistPosition: true
+      })
+    )
+    expect(saves).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paneId: 'right',
+        sessionId: cloud.sessionId,
+        file: cloud.file,
+        persistPosition: false
+      })
+    )
+    expect(stored.get('local')).toMatchObject({
+      layoutReadingProgress: { pageNumber: 8, verticalPercentage: 45 },
+      rects: [{ id: 'local' }]
+    })
+    expect(stored.get('cloud')).toMatchObject({
+      layoutReadingProgress: { pageNumber: 7, verticalPercentage: 20 },
+      rects: [{ id: 'cloud' }]
+    })
+    await Promise.all([left.session.dispose(), right.session.dispose()])
+    expect(pool.activeDocuments).toBe(0)
   })
   it('holds the resource slot until asynchronous destruction finishes', async () => {
     const pool = new ReaderFileResourcePool(1),
