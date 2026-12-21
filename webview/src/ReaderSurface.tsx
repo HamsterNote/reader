@@ -176,14 +176,18 @@ export function ReaderSurface({
         onAnnotationHistoryChange={(next, detail) => {
           setRangeId(next.selectedRangeId)
           setRectId(next.selectedRectId)
-          if (detail.source !== 'reset' && detail.source !== 'drawing')
-            dataChange({
-              ...current.current.data,
-              ranges: next.ranges,
-              rects: next.rects,
-              pagePaintings:
-                next.pagePaintings ?? current.current.data.pagePaintings
-            })
+          if (detail.source === 'reset' || detail.source === 'drawing') return
+          const data = current.current.data
+          const annotations = {
+            ranges: next.ranges,
+            rects: next.rects,
+            pagePaintings: next.pagePaintings ?? data.pagePaintings
+          }
+          // Text group checkpoints arrive before the per-range callbacks.
+          // Include comment unbinding in the first snapshot the bridge can save.
+          if (source.format === 'pdf' && data.renderMode === 'text')
+            update(coordinator.updateAnnotations(annotations))
+          else dataChange({ ...data, ...annotations })
         }}
         fontScale={
           source.format === 'epub' || snapshot.data.renderMode === 'text'

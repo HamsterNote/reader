@@ -2,6 +2,11 @@ import { removeHighlightFromComments } from '../storage/commentStorage'
 import type { ReaderData } from '../types/readerData'
 import type { ReaderSnapshot } from './readerSnapshot'
 
+type ReaderAnnotationData = Pick<
+  ReaderData,
+  'ranges' | 'rects' | 'pagePaintings'
+>
+
 /**
  * Coordinates business snapshot mutations shared by the Web and native PDF
  * rendering paths. Rendering layers remain responsible for their own UI and
@@ -11,6 +16,7 @@ export type ReaderSnapshotCoordinator = {
   getSnapshot(): ReaderSnapshot
   replace(snapshot: ReaderSnapshot): ReaderSnapshot
   updateData(data: ReaderData, baseline?: ReaderData): ReaderSnapshot
+  updateAnnotations(annotations: ReaderAnnotationData): ReaderSnapshot
   updateComments(comments: ReaderSnapshot['comments']): ReaderSnapshot
   removeAnnotation(id: string, rectangle: boolean): ReaderSnapshot
 }
@@ -49,6 +55,24 @@ export function createReaderSnapshotCoordinator(
     return current
   }
 
+  const updateAnnotations = (
+    annotations: ReaderAnnotationData
+  ): ReaderSnapshot => {
+    const data = { ...current.data, ...annotations }
+    const remainingIds = new Set(
+      [...(data.ranges ?? []), ...(data.rects ?? [])].map(({ id }) => id)
+    )
+    const removedIds = new Set(
+      [...(current.data.ranges ?? []), ...(current.data.rects ?? [])]
+        .map(({ id }) => id)
+        .filter((id) => !remainingIds.has(id))
+    )
+    let comments = current.comments
+    for (const id of removedIds)
+      comments = removeHighlightFromComments(comments, id)
+    return replace({ ...current, data, comments })
+  }
+
   return {
     getSnapshot: () => current,
     replace,
@@ -57,6 +81,7 @@ export function createReaderSnapshotCoordinator(
         ...current,
         data: changedData(current.data, data, baseline)
       }),
+    updateAnnotations,
     updateComments: (comments) => replace({ ...current, comments }),
     removeAnnotation: (id, rectangle) => {
       const next = current
