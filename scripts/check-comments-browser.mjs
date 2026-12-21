@@ -22,47 +22,25 @@ const browser = await chromium.launch()
 console.log(
   `Chromium ${browser.version()}, ${process.platform}, Node ${process.version}, ${new Date().toISOString()}`
 )
-
-async function selectPdfText(page) {
-  await page
-    .locator('[data-pdf-text-ready="true"][data-pdf-text-busy="false"]')
-    .first()
-    .waitFor({ state: 'attached' })
-  const visiblePoints = await page.waitForFunction(() => {
-    const text = document.querySelectorAll(
-      '.hsn-selection-content [data-text-id]'
-    )
-    for (const element of text) {
-      const node = element.firstChild
-      if (node?.nodeType !== Node.TEXT_NODE || node.length < 12) continue
-      const points = [1, 10].map((offset) => {
-        const range = document.createRange()
-        range.setStart(node, offset)
-        range.collapse(true)
-        const box = range.getBoundingClientRect()
-        return { x: box.left, y: box.top + box.height / 2 }
-      })
-      if (
-        points.every(({ x, y }) =>
-          element.contains(document.elementFromPoint(x, y))
-        )
-      )
-        return points
-    }
-    return null
-  })
-  const [start, end] = await visiblePoints.jsonValue()
-  await page.mouse.move(start.x, start.y)
-  await page.mouse.down()
-  await page.mouse.move(end.x, end.y, { steps: 10 })
-  await page.mouse.up()
+const regressionPage = async (page) => {
+  await page.route('**/comments.html', (route) =>
+    route.fulfill({ contentType: 'text/html', body: html })
+  )
+  await page.goto(`${base}/comments.html`)
+  await page.waitForFunction(() => window.readerRegression)
 }
 
 async function selectText(page, surface) {
-  if (surface === 'pdf-text') return selectPdfText(page)
+  if (surface === 'pdf-text') {
+    await page
+      .locator('[data-pdf-text-ready="true"][data-pdf-text-busy="false"]')
+      .first()
+      .waitFor({ state: 'attached' })
+  }
   const selector = {
     epub: 'p',
-    'pdf-layout': '.textLayer [data-selection-start-offset]'
+    'pdf-layout': '.textLayer [data-selection-start-offset]',
+    'pdf-text': '.hsn-selection-content [data-text-id]'
   }[surface]
   await page.waitForFunction(
     ({ surface, selector }) => {
@@ -129,6 +107,30 @@ async function assertPdfChipNavigation(page, chip, highlightId) {
   )
 }
 
+async function swipeClose(page, panel) {
+  const box = await panel.boundingBox()
+  const touch = await page.context().newCDPSession(page)
+  const start = { x: Math.round(box.x + 24), y: Math.round(box.y + 24) }
+  try {
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [start]
+    })
+    for (const dx of [32, 64, 96, 128, Math.ceil(box.width * 0.7)]) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: start.x + dx, y: start.y }]
+      })
+    }
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: []
+    })
+  } finally {
+    await touch.detach()
+  }
+}
+
 async function check(surface, width, capture) {
   const page = await browser.newPage({
     viewport: { width, height: width === 375 ? 812 : 860 }
@@ -180,15 +182,15 @@ async function check(surface, width, capture) {
     )
   }
   try {
-    await page.route('**/comments.html', (route) =>
-      route.fulfill({ contentType: 'text/html', body: html })
-    )
-    await page.goto(`${base}/comments.html`)
-    await page.waitForFunction(() => window.readerRegression)
+    await regressionPage(page)
     await mount()
     await open.click()
     await close.waitFor()
     assert.equal(await checkFocus(close), true)
+    assert.equal(
+      await panel.evaluate((el) => el.classList.contains('hn-comment-sidebar')),
+      true
+    )
     assert.equal(await send.isDisabled(), true)
     await page
       .locator('nav.hamster-reader__page-browser')
@@ -218,6 +220,19 @@ async function check(surface, width, capture) {
     assert.match(styles.shadow, /-12px 0px 32px/)
     assert.equal(styles.zIndex, '13')
     await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'hidden' })
+    assert.equal(await checkFocus(open), true)
+
+    await open.click()
+    await input.fill('没有关联高亮的评论')
+    await send.click()
+    await panel.getByText('没有关联高亮的评论').waitFor()
+    const plainRecord = (await stored()).comments[0]
+    assert.deepEqual(plainRecord.comment.highlightIds, [])
+    await panel.getByRole('button', { name: '删除', exact: true }).click()
+    await panel.getByRole('button', { name: '确认删除' }).click()
+    await panel.getByText('暂无评论').waitFor()
+    await close.click()
     await panel.waitFor({ state: 'hidden' })
     assert.equal(await checkFocus(open), true)
 
@@ -257,7 +272,7 @@ async function check(surface, width, capture) {
     const record = await stored()
     assert.equal(record.comments[1].comment.parentId, rootRecord.id)
 
-    const chip = root.locator('button.hamster-reader__comment-chip')
+    const chip = root.locator('button.hn-comment-sidebar__association')
     if (surface === 'pdf-layout')
       await assertPdfChipNavigation(
         page,
@@ -313,6 +328,12 @@ async function check(surface, width, capture) {
     }
     await root.getByRole('button', { name: '删除' }).click()
     await panel.getByText('删除这条评论及其回复？', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await panel
+      .getByRole('button', { name: '确认删除' })
+      .waitFor({ state: 'hidden' })
+    assert.equal((await stored()).comments.length, 2)
+    await root.getByRole('button', { name: '删除' }).click()
     await panel.getByRole('button', { name: '确认删除' }).click()
     await panel.getByText('暂无评论', { exact: true }).waitFor()
     assert.deepEqual((await stored()).comments, [])
@@ -322,15 +343,33 @@ async function check(surface, width, capture) {
         element.getAnimations().map((animation) => animation.finished)
       )
     )
-    const box = await panel.boundingBox()
-    await page.mouse.move(box.x + 30, box.y + 24)
-    await page.mouse.down()
-    await page.mouse.move(box.x + 178, box.y + 24, { steps: 8 })
-    await page.mouse.up()
+    await swipeClose(page, panel)
     await panel.waitFor({ state: 'hidden' })
+    assert.equal(await checkFocus(open), true)
+
+    const highlightId = rootRecord.comment.highlightIds[0]
+    await page.evaluate((id) => {
+      window.readerRegression.update({
+        showPageBrowser: true,
+        commentCountByRangeId: { [id]: 1 }
+      })
+    }, highlightId)
+    await page.getByRole('tab', { name: '高亮' }).click()
+    const unmatchedBadge = page.getByRole('button', { name: '1 条评论' })
+    // After a reload the fixture restores comments only, not the selection ranges.
+    if (capture) {
+      await unmatchedBadge.click()
+      assert.equal(await checkFocus(close), true)
+      await page.evaluate(() =>
+        window.readerRegression.update({ showPageBrowser: false })
+      )
+      await close.click()
+      await panel.waitFor({ state: 'hidden' })
+      assert.equal(await checkFocus(open), true)
+    }
     assert.deepEqual(errors, [])
     console.log(
-      `${surface} / ${width}px: styles, selection binding, plain text, reply, chip, badge focus, cascade, Escape and drag passed`
+      `${surface} / ${width}px: shared sidebar, standalone and linked comments, reply, chip, badge focus, cascade, Escape and touch dismissal passed`
     )
   } catch (error) {
     await page.screenshot({
@@ -342,11 +381,119 @@ async function check(surface, width, capture) {
   }
 }
 
+async function checkSessionReplacement(rejectWrite) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  try {
+    await regressionPage(page)
+    await page.addStyleTag({ content: '.hamster-reader { height: 100%; }' })
+    const bytes = [...(await readFile('test/browser/eight-pages.pdf'))]
+    await page.evaluate(async (bytes) => {
+      const api = window.readerRegression
+      await api.open('pdf', bytes, { isPdf: true })
+      const saved = new Map()
+      const writes = []
+      let activeKey
+      let completeWrite
+      let failWrite
+      const receipt = new Promise((resolve, reject) => {
+        completeWrite = resolve
+        failWrite = reject
+      })
+      let settled = false
+      window.commentSessions = {
+        attach(key) {
+          activeKey = key
+          api.update({
+            currentFileKey: key,
+            comments: saved.get(key) ?? [],
+            onCommentsChange: async (comments, detail) => {
+              writes.push({ key, detail })
+              try {
+                if (key === 'A') await receipt
+                saved.set(key, comments)
+                if (activeKey === key) api.update({ comments })
+              } finally {
+                if (key === 'A') settled = true
+              }
+            }
+          })
+        },
+        settle(reject) {
+          if (reject) failWrite(new Error('old document offline'))
+          else completeWrite()
+        },
+        get settled() {
+          return settled
+        },
+        writes
+      }
+      window.commentSessions.attach('A')
+    }, bytes)
+    const panel = page.getByTestId('comment-sidebar')
+    const open = page.getByRole('button', { name: '打开评论' })
+    const input = panel.getByRole('textbox')
+    const send = panel.getByRole('button', { name: '发送' })
+    await open.click()
+    await input.fill('文档 A 草稿')
+    await send.click()
+    await panel.getByText('保存中…').waitFor()
+    await page.evaluate(() => window.commentSessions.attach('B'))
+    await panel.waitFor({ state: 'hidden' })
+    await open.click()
+    await input.fill('文档 B 草稿')
+    await page.evaluate(
+      (reject) => window.commentSessions.settle(reject),
+      rejectWrite
+    )
+    await page.waitForFunction(() => window.commentSessions.settled)
+    assert.equal(await input.inputValue(), '文档 B 草稿')
+    assert.equal(
+      await input.evaluate((el) => el === document.activeElement),
+      true
+    )
+    assert.equal(await send.isEnabled(), true)
+    assert.equal(await panel.getByRole('alert').count(), 0)
+    assert.equal(await panel.getByRole('article').count(), 0)
+    assert.equal(
+      await page.evaluate(() => window.commentSessions.writes.length),
+      1
+    )
+    await send.click()
+    await panel.getByText('文档 B 草稿', { exact: true }).waitFor()
+    const writes = await page.evaluate(() => window.commentSessions.writes)
+    assert.deepEqual(
+      writes.map(({ key, detail }) => [
+        key,
+        detail.source,
+        detail.highlightIds
+      ]),
+      [
+        ['A', 'add', []],
+        ['B', 'add', []]
+      ]
+    )
+    await page.evaluate(() => window.commentSessions.attach('A'))
+    await open.click()
+    await panel
+      .getByText(rejectWrite ? '暂无评论' : '文档 A 草稿', { exact: true })
+      .waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await panel.getByRole('alert').count(), 0)
+    console.log(
+      `document switch: late ${rejectWrite ? 'rejection' : 'success'} isolated from the new draft and writes`
+    )
+  } finally {
+    await page.close()
+  }
+}
+
 try {
   await check('pdf-layout', 1280, true)
   await check('pdf-layout', 375, true)
   await check('pdf-text', 1280, false)
   await check('epub', 1280, false)
+  await checkSessionReplacement(false)
+  await checkSessionReplacement(true)
 } finally {
   await browser.close()
   await server.close()

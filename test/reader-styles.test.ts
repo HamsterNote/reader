@@ -89,7 +89,7 @@ describe('reader styles', () => {
 
     // When: the Page Browser dark-mode surface is inspected.
     const pageBrowserRule = readerStyles.match(
-      /\.hamster-reader--dark-layout \.hamster-reader__page-browser,\s*\.hamster-reader--dark-text \.hamster-reader__page-browser\s*\{[^}]*\}/s
+      /\.hamster-reader--dark-layout nav\.hamster-reader__page-browser,\s*\.hamster-reader--dark-text nav\.hamster-reader__page-browser\s*\{[^}]*\}/s
     )
     const loadingProgressRule = readerStyles.match(
       /\.hamster-reader--dark-layout \.hamster-reader__loading-progress,\s*\.hamster-reader--dark-text \.hamster-reader__loading-progress\s*\{[^}]*\}/s
