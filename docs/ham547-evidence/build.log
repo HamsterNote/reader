@@ -1,0 +1,136 @@
+yarn run v1.22.22
+(node:3287951) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ yarn build:all
+(node:3287982) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ yarn build:lib && yarn build:demo
+(node:3288043) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ yarn build:lib:js && yarn build:lib:types && yarn build:lib:styles
+(node:3288091) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ vite build --config vite.lib.config.ts
+vite v7.3.1 building client environment for production...
+transforming...
+"InvalidPDFException", "PasswordResponses" and "RenderingCancelledException" are imported from external module "pdfjs-dist" but never used in "src/pdf/pdfjsRuntime.ts".
+✓ 217 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/pdf-CkpOyxsZ.js                     0.15 kB │ gzip:   0.14 kB
+dist/epubTextAnchor-YEDj5mPG.js          0.94 kB │ gzip:   0.48 kB
+dist/comic-book-DNmaH93Z.js              1.43 kB │ gzip:   0.79 kB
+dist/index.js                            1.74 kB │ gzip:   0.82 kB
+dist/openReaderDocument--LldwE8q.js      2.37 kB │ gzip:   0.91 kB
+dist/search-aqQXTfxz.js                  3.31 kB │ gzip:   1.31 kB
+dist/fflate-Bhwv193y.js                  5.80 kB │ gzip:   2.35 kB
+dist/tts-DmXJGblS.js                     6.26 kB │ gzip:   2.16 kB
+dist/fixed-layout-CMyaX9h8.js            7.60 kB │ gzip:   2.68 kB
+dist/fb2-DPTNkNxX.js                     8.79 kB │ gzip:   3.28 kB
+dist/paginator-DRFeBHBa.js              28.22 kB │ gzip:   8.23 kB
+dist/epub-DwYC5k7c.js                   28.75 kB │ gzip:   9.50 kB
+dist/mobi-DDkANGXw.js                   30.87 kB │ gzip:   9.84 kB
+dist/lan.js                             57.74 kB │ gzip:  15.01 kB
+dist/legacyEpubModel-CkMv8bF-.js        59.43 kB │ gzip:  19.59 kB
+dist/EngineDocumentViewer-CTTItWBa.js  255.25 kB │ gzip:  71.34 kB
+dist/index-BHI2uIR2.js                 880.28 kB │ gzip: 216.50 kB
+✓ built in 2.17s
+(node:3288240) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ tsc --project tsconfig.build.json
+(node:3288335) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ node scripts/build-styles.mjs
+(node:3288366) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+$ vite build
+vite v7.3.1 building client environment for production...
+transforming...
+
+images/checkmark.svg referenced in images/checkmark.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/treeitem-expanded.svg referenced in images/treeitem-expanded.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/treeitem-collapsed.svg referenced in images/treeitem-collapsed.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_viewButton.svg referenced in images/pages_viewButton.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_viewArrow.svg referenced in images/pages_viewArrow.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-zoomIn.svg referenced in images/toolbarButton-zoomIn.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-currentOutlineItem.svg referenced in images/toolbarButton-currentOutlineItem.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewOutline.svg referenced in images/toolbarButton-viewOutline.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewAttachments.svg referenced in images/toolbarButton-viewAttachments.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-viewLayers.svg referenced in images/toolbarButton-viewLayers.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/toolbarButton-pageDown.svg referenced in images/toolbarButton-pageDown.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_closeButton.svg referenced in images/pages_closeButton.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+images/pages_selected.svg referenced in images/pages_selected.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+[plugin vite:resolve] Module "fs" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+[plugin vite:resolve] Module "path" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+[plugin vite:resolve] Module "crypto" has been externalized for browser compatibility, imported by "/home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/node_modules/@techstark/opencv-js/dist/opencv.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.
+✓ 836 modules transformed.
+rendering chunks...
+[plugin vite:reporter] 
+(!) /home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/vendor/foliate-js/vendor/zip.js is dynamically imported by /home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/vendor/foliate-js/view.js but also statically imported by /home/zhangxiao/multica_workspaces/hamster-arm-d6b65621f809/ham-547-41da1fb9326d/workdir/reader/src/epub/epubPackage.ts, dynamic import will not move module into another chunk.
+
+computing gzip size...
+demo-dist/index.html                                               0.44 kB │ gzip:     0.28 kB
+demo-dist/pdfjs-standard-fonts/LICENSE_FOXIT                       1.55 kB
+demo-dist/pdfjs-standard-fonts/LICENSE_LIBERATION                  4.41 kB
+demo-dist/assets/cursor-editorTextHighlight-kG3uUOwL.svg           5.40 kB │ gzip:     2.15 kB
+demo-dist/pdfjs-standard-fonts/FoxitSymbol.pfb                    16.73 kB
+demo-dist/pdfjs-standard-fonts/FoxitFixed.pfb                     17.60 kB
+demo-dist/pdfjs-standard-fonts/FoxitFixedBold.pfb                 18.06 kB
+demo-dist/pdfjs-standard-fonts/FoxitFixedItalic.pfb               18.75 kB
+demo-dist/pdfjs-standard-fonts/FoxitFixedBoldItalic.pfb           19.15 kB
+demo-dist/pdfjs-standard-fonts/FoxitSerifBold.pfb                 19.40 kB
+demo-dist/pdfjs-standard-fonts/FoxitSerif.pfb                     19.47 kB
+demo-dist/pdfjs-standard-fonts/FoxitSerifBoldItalic.pfb           20.73 kB
+demo-dist/pdfjs-standard-fonts/FoxitSerifItalic.pfb               21.23 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.mjs                     24.18 kB
+demo-dist/pdfjs-standard-fonts/FoxitDingbats.pfb                  29.51 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.jspi.mjs                44.51 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.jsep.mjs                46.49 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.asyncify.mjs            47.39 kB
+demo-dist/pdfjs-standard-fonts/LiberationSans-BoldItalic.ttf     135.12 kB
+demo-dist/pdfjs-standard-fonts/LiberationSans-Bold.ttf           137.05 kB
+demo-dist/pdfjs-standard-fonts/LiberationSans-Regular.ttf        139.51 kB
+demo-dist/pdfjs-standard-fonts/LiberationSans-Italic.ttf         162.04 kB
+demo-dist/pdfjs-worker/pdf.worker.min.mjs                      1,072.84 kB
+demo-dist/assets/worker-entry-Dtffs1su-xKUwIKQz.js            11,340.13 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.wasm                12,810.62 kB │ gzip: 3,309.32 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.jspi.wasm           14,453.46 kB │ gzip: 3,535.16 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.asyncify.wasm       23,427.85 kB │ gzip: 5,730.41 kB
+demo-dist/assets/ort-wasm-simd-threaded.jsep-B5xtfCw5.wasm    25,906.83 kB │ gzip: 6,100.29 kB
+demo-dist/ort-wasm/ort-wasm-simd-threaded.jsep.wasm           25,906.83 kB │ gzip: 6,100.29 kB
+demo-dist/assets/index-DSA4XXnU.css                              340.82 kB │ gzip:    55.58 kB
+demo-dist/assets/pdf-uyD32GhB.js                                   0.13 kB │ gzip:     0.13 kB
+demo-dist/assets/comic-book-D9HonzZU.js                            1.13 kB │ gzip:     0.69 kB
+demo-dist/assets/search-UHG1SVDO.js                                2.41 kB │ gzip:     1.12 kB
+demo-dist/assets/fflate-B2dMBbpR.js                                3.80 kB │ gzip:     2.05 kB
+demo-dist/assets/tts-fb28Buch.js                                   4.70 kB │ gzip:     1.89 kB
+demo-dist/assets/fixed-layout-Ckl2Goq8.js                          5.66 kB │ gzip:     2.37 kB
+demo-dist/assets/fb2-BoviXFhw.js                                   7.03 kB │ gzip:     2.93 kB
+demo-dist/assets/index-DWgoiQes.js                                16.37 kB │ gzip:     6.33 kB
+demo-dist/assets/paginator-K9UgkaeN.js                            21.69 kB │ gzip:     7.20 kB
+demo-dist/assets/epub-BLK7mFCu.js                                 22.08 kB │ gzip:     8.46 kB
+demo-dist/assets/mobi-DT2yX8rv.js                                 22.49 kB │ gzip:     8.61 kB
+demo-dist/assets/epub.node-Db9so3GW.js                           338.50 kB │ gzip:   106.87 kB
+demo-dist/assets/EngineDocumentViewer-BNptEaEg.js                383.59 kB │ gzip:   126.06 kB
+demo-dist/assets/ort.bundle.min-DgZaY3ky.js                      400.73 kB │ gzip:   109.82 kB
+demo-dist/assets/index-DRgtpvA7.js                             4,232.70 kB │ gzip: 1,403.18 kB
+demo-dist/assets/index-DFJZBj34.js                            10,475.95 kB │ gzip: 3,411.81 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 21.16s
+Done in 33.37s.

@@ -1,0 +1,6 @@
+commit=866f6d6e7ff792dd0efffa49b337a7b43fcbd2c7
+branch=ham-547/acceptance-record
+date_utc=2026-12-19T15:26:46Z
+os=Linux GameCode 7.0.0-48-generic #48-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 13:12:37 UTC 2026 x86_64 GNU/Linux
+node=v24.15.0
+yarn=1.22.22
