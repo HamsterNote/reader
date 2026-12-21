@@ -56,7 +56,7 @@
 
 ## HAM-546 证据索引
 
-- 验收标准 4.1–4.5、5.1–5.4 的逐项结论与合入记录见 [HAM-546](mention://issue/01a28ec7-6395-7388-96be-4d1ae241fde8) 完成评论 `01a2980a-0ff5-766a-94ce-16364b89be6c`。最终自测评论 `01a29803-681f-7205-949d-d737ac3036c6` 附有 [local-verification.log](https://api.multica.ai/api/attachments/01a29803-65f5-70c6-83ce-78285ef789fa/download) 与 [ci-steps.json](https://api.multica.ai/api/attachments/01a29803-671c-754b-904f-662b136cedf0/download)。
+- 验收标准 4.1–4.5、5.1–5.4 的逐项结论与合入记录见 HAM-546 完成评论 `01a2980a-0ff5-766a-94ce-16364b89be6c`。最终自测评论 `01a29803-681f-7205-949d-d737ac3036c6` 附有 [local-verification.log](https://api.multica.ai/api/attachments/01a29803-65f5-70c6-83ce-78285ef789fa/download) 与 [ci-steps.json](https://api.multica.ai/api/attachments/01a29803-671c-754b-904f-662b136cedf0/download)。
 - 被测提交 `461d0ef285c0b3a5d04d94961d986eafa139cf27` 的仓内自测通过 198 个 Vitest 文件、2467 个 Vitest 用例及 6 个 Router 用例。CI 的 Test and Build 第 1–10 步均成功。合入提交为 `bd0bcb2b1c6cc4f38b8335212c98197c170447b3`。[PR #136](https://github.com/HamsterNote/reader/pull/136) · [CI run 50773125283](https://github.com/HamsterNote/reader/actions/runs/50773125283)
 - **S07 · 4.1–4.5** 见 `test/reader-snapshot-coordinator.test.ts`、`test/reader-surface-history.test.tsx`、`test/native-pdf/{drawing,strokes,geometry}.test.ts` 与 `test/native-pdf/interleaved-saves.test.tsx`。评论互读和首笔 V5 快照见 `test/reader-screen-handoff.test.tsx` 与 `test/reader-surface-comment-history.test.tsx`。
 - **S09 · 5.1–5.2** 见 `test/reader-screen-layout-progress.test.tsx` 的桥接事件注入、`test/reader-screen-handoff.test.tsx` 的历史交接及 `test/legacy-virtual-paper-progress.test.ts` 的旧位置兼容。
