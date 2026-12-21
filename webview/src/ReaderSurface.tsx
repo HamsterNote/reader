@@ -9,7 +9,7 @@ import type { ReaderSelectionRef } from '../../src/types/selection'
 import type { ReaderFontScale } from '../../src/types/fontScale'
 import type { ReaderSnapshot } from '../../src/host/readerSnapshot'
 import { serializeReaderSnapshot } from '../../src/host/readerSnapshot'
-import { removeHighlightFromComments } from '../../src/storage/commentStorage'
+import { createReaderSnapshotCoordinator } from '../../src/host/readerSnapshotCoordinator'
 import { CommentPanel } from './LegacyCommentPanel'
 import type { ReaderExtraOcr } from '../../src/types/readerOcr'
 import {
@@ -53,6 +53,7 @@ export function ReaderSurface({
   readonly onOcrEvent?: (event: OcrEvent) => void
 }) {
   const [snapshot, setSnapshot] = useState(initial)
+  const coordinator = useRef(createReaderSnapshotCoordinator(initial)).current
   const cachedOcr = snapshot.data.ocrTexts
   const ocrTexts = useMemo(() => {
     if (ocrEngine !== VISION_OCR_ENGINE || !cachedOcr) return cachedOcr
@@ -72,6 +73,7 @@ export function ReaderSurface({
   const [color, setColor] = useState('#ffc107')
   const selection = useRef<ReaderSelectionRef>(null)
   const update = (next: ReaderSnapshot) => {
+    coordinator.replace(next)
     current.current = next
     setSnapshot(next)
     onChange(serializeReaderSnapshot(next))
@@ -79,14 +81,7 @@ export function ReaderSurface({
   const dataChange = (data: ReaderSnapshot['data']) => {
     // Progress can flush in the same React batch as an annotation callback.
     // Apply only fields changed from this render's baseline to the latest snapshot.
-    const keys = new Set([...Object.keys(snapshot.data), ...Object.keys(data)])
-    const patch = Object.fromEntries(
-      [...keys].flatMap((name) => {
-        const key = name as keyof ReaderSnapshot['data']
-        return data[key] === snapshot.data[key] ? [] : [[key, data[key]]]
-      })
-    )
-    update({ ...current.current, data: { ...current.current.data, ...patch } })
+    update(coordinator.updateData(data, snapshot.data))
   }
   const onOcrTextsChange = (pageNumber: number, texts: IntermediateText[]) => {
     if (!texts.length) return
@@ -101,20 +96,7 @@ export function ReaderSurface({
     onOcrEvent?.({ kind: 'texts', pageNumber, texts })
   }
   const remove = (id: string, rectangle: boolean) => {
-    const next = current.current
-    update({
-      ...next,
-      data: {
-        ...next.data,
-        ranges: rectangle
-          ? next.data.ranges
-          : next.data.ranges?.filter((item) => item.id !== id),
-        rects: rectangle
-          ? next.data.rects?.filter((item) => item.id !== id)
-          : next.data.rects
-      },
-      comments: removeHighlightFromComments(next.comments, id)
-    })
+    update(coordinator.removeAnnotation(id, rectangle))
     setRangeId(null)
     setRectId(null)
   }
@@ -194,14 +176,18 @@ export function ReaderSurface({
         onAnnotationHistoryChange={(next, detail) => {
           setRangeId(next.selectedRangeId)
           setRectId(next.selectedRectId)
-          if (detail.source !== 'reset' && detail.source !== 'drawing')
-            dataChange({
-              ...current.current.data,
-              ranges: next.ranges,
-              rects: next.rects,
-              pagePaintings:
-                next.pagePaintings ?? current.current.data.pagePaintings
-            })
+          if (detail.source === 'reset' || detail.source === 'drawing') return
+          const data = current.current.data
+          const annotations = {
+            ranges: next.ranges,
+            rects: next.rects,
+            pagePaintings: next.pagePaintings ?? data.pagePaintings
+          }
+          // Text group checkpoints arrive before the per-range callbacks.
+          // Include comment unbinding in the first snapshot the bridge can save.
+          if (source.format === 'pdf' && data.renderMode === 'text')
+            update(coordinator.updateAnnotations(annotations))
+          else dataChange({ ...data, ...annotations })
         }}
         fontScale={
           source.format === 'epub' || snapshot.data.renderMode === 'text'
@@ -242,7 +228,7 @@ export function ReaderSurface({
           ranges={snapshot.data.ranges ?? []}
           activeHighlightId={commentId}
           onCommentsChange={(comments) =>
-            update({ ...current.current, comments })
+            update(coordinator.updateComments(comments))
           }
           onJumpToHighlight={(id) => selection.current?.scrollToRange(id)}
           onClose={() => setCommentId(null)}

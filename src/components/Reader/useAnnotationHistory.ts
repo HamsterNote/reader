@@ -5,6 +5,14 @@ import type {
   ReaderAnnotationHistoryStatus,
   ReaderAnnotationHistoryValue
 } from '../../types/selection'
+import type {
+  NativeAnnotationSnapshot,
+  PdfAnnotationHistory
+} from '../../nativePdf/annotationController'
+
+export const PdfAnnotationHistoryContext = createContext<{
+  readonly initial?: PdfAnnotationHistory
+} | null>(null)
 
 export type AnnotationHistoryApplySource = 'undo' | 'redo'
 export type AnnotationHistoryApplyTargetResult =
@@ -46,6 +54,7 @@ export type AnnotationHistoryController = {
   ) => AnnotationHistoryApplyTargetResult
   readonly getStatus: () => ReaderAnnotationHistoryStatus
   readonly getPresent: () => ReaderAnnotationHistoryValue
+  readonly getHistory: () => PdfAnnotationHistory
   readonly getTarget: (
     source: AnnotationHistoryApplySource
   ) => ReaderAnnotationHistoryValue | undefined
@@ -55,6 +64,7 @@ export const AnnotationHistoryContext =
 type Options = {
   readonly enabled: boolean
   readonly initialValue: ReaderAnnotationHistoryValue
+  readonly initialHistory?: PdfAnnotationHistory
   readonly onChange?: (
     next: ReaderAnnotationHistoryValue,
     detail: ReaderAnnotationHistoryChangeDetail
@@ -67,6 +77,41 @@ type History = {
   past: ReaderAnnotationHistoryValue[]
   present: ReaderAnnotationHistoryValue
   future: ReaderAnnotationHistoryValue[]
+}
+
+function annotationSnapshot(
+  value: ReaderAnnotationHistoryValue
+): NativeAnnotationSnapshot {
+  return {
+    ranges: value.ranges,
+    rects: value.rects,
+    pagePaintings: value.pagePaintings ?? {}
+  }
+}
+
+function initialHistory(options: Options): History {
+  const present = snapshot(options.initialValue)
+  const initial = options.initialHistory
+  if (!initial) return { present, past: [], future: [] }
+  const convert = (value: NativeAnnotationSnapshot) => ({
+    ...value,
+    ranges: [...value.ranges],
+    rects: [...value.rects],
+    selectedRangeId: null,
+    selectedRectId: null
+  })
+  const base = convert(initial.present)
+  const rebase = (value: NativeAnnotationSnapshot) => {
+    const target = convert(value)
+    return sameContent(base, present)
+      ? target
+      : mergeExternalChanges(target, base, present)
+  }
+  return {
+    present,
+    past: initial.past.map(rebase),
+    future: initial.future.map(rebase)
+  }
 }
 
 export { paintingContentKey } from '../../painting/paintingContent'
@@ -341,12 +386,7 @@ export function useAnnotationHistory(
   const latest = useRef(options)
   latest.current = options
   const initial = useRef<History | null>(null)
-  if (!initial.current && !inherited)
-    initial.current = {
-      past: [],
-      present: snapshot(options.initialValue),
-      future: []
-    }
+  if (!initial.current && !inherited) initial.current = initialHistory(options)
   const state = initial as { current: History }
   const [, render] = useReducer((n: number) => n + 1, 0)
   const controller = useMemo<AnnotationHistoryController>(() => {
@@ -449,6 +489,11 @@ export function useAnnotationHistory(
       getTarget,
       getStatus,
       getPresent: () => state.current.present,
+      getHistory: () => ({
+        past: state.current.past.map(annotationSnapshot),
+        present: annotationSnapshot(state.current.present),
+        future: state.current.future.map(annotationSnapshot)
+      }),
       setCheckpoint: (next, source) => {
         if (!latest.current.enabled) return
         const current = state.current

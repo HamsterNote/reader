@@ -328,10 +328,10 @@ export function DefaultSelectionPopover(props: DefaultPopoverContext) {
  */
 export function DefaultHighlightPopover(props: DefaultPopoverContext) {
   const handleRemove = useCallback(() => {
-    if (props.selectedRangeId && props.onRemoveRange) {
-      props.onRemoveRange(props.selectedRangeId)
-    }
-  }, [props.selectedRangeId, props.onRemoveRange])
+    const id = props.selectedRangeId
+    if (id && !props.selectionRef?.current?.removeRange?.(id))
+      props.onRemoveRange?.(id)
+  }, [props.selectedRangeId, props.onRemoveRange, props.selectionRef])
 
   const [commenting, setCommenting] = useState(false)
 

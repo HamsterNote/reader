@@ -128,7 +128,14 @@ export type PdfErrorCode =
 export type PdfCommand = PdfRequest &
   (
     | { readonly type: 'open'; readonly source: PdfSource }
-    | { readonly type: 'close' | 'cancel' | 'restoreComplete' }
+    | {
+        readonly type:
+          | 'close'
+          | 'cancel'
+          | 'restoreComplete'
+          | 'freezePosition'
+          | 'resumePosition'
+      }
     | {
         readonly type: 'navigate'
         readonly pageNumber: number
@@ -194,6 +201,7 @@ export type PdfEvent = PdfIdentity &
         readonly type: 'geometry'
         readonly pages: readonly PdfGeometry[]
         readonly geometryRevision: number
+        readonly userInitiated?: boolean
       }
     | {
         readonly type: 'textNeeded'
@@ -240,6 +248,7 @@ export type PdfEvent = PdfIdentity &
         readonly type: 'complete'
         readonly requestId: string
         readonly uri?: string
+        readonly positionGeometry?: readonly PdfGeometry[]
       }
     | {
         readonly type: 'error'

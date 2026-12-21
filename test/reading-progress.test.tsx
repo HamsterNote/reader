@@ -1,4 +1,6 @@
 import {
+  SAVE_DEBOUNCE_MS,
+  SAVE_MAX_WAIT_MS,
   useLayoutReadingProgressSave,
   useTextReadingProgressSave,
   useReadingProgressSaves
@@ -40,7 +42,7 @@ it('bounds continuous movement, deduplicates complete positions and merges both 
     act(() => {
       for (let i = 0; i < 20; i++) {
         result.current.layout({ pageNumber: 1, verticalPercentage: i })
-        vi.advanceTimersByTime(50)
+        vi.advanceTimersByTime(SAVE_MAX_WAIT_MS / 20)
       }
     })
     expect(saved).toHaveBeenCalledTimes(1)
@@ -49,7 +51,7 @@ it('bounds continuous movement, deduplicates complete positions and merges both 
     ).toBe(19)
     act(() => {
       result.current.layout({ pageNumber: 1, verticalPercentage: 19 })
-      vi.advanceTimersByTime(200)
+      vi.advanceTimersByTime(SAVE_DEBOUNCE_MS * 2)
     })
     expect(saved).toHaveBeenCalledTimes(1)
     act(() => {
@@ -594,7 +596,7 @@ it('ignores a late position callback from A after switching to B', () => {
     })
     act(() => {
       old({ pageNumber: 2, verticalPercentage: 60 })
-      vi.advanceTimersByTime(1000)
+      vi.advanceTimersByTime(SAVE_MAX_WAIT_MS)
     })
     expect(b).not.toHaveBeenCalled()
     expect(a).toHaveBeenCalledOnce()

@@ -21,6 +21,7 @@ import {
   type BridgeMessage,
   type BridgeRestorePayload
 } from './protocol'
+import type { PdfAnnotationHistory } from '../nativePdf/annotationController'
 
 /** 宿主持久化的已确认快照：文档数据 + 阅读进度 + 会话内递增 revision。 */
 export type BridgeHostSnapshot = {
@@ -44,11 +45,12 @@ export type BridgeHostSessionOptions = {
   ) => unknown
   /** 主动消息出口（关闭握手的 command/dispose）；缺省时 close 直接返回失败。 */
   readonly send?: (message: BridgeMessage) => void
+  readonly pdfHistory?: BridgeRestorePayload['pdfHistory']
 }
 
 /** 关闭握手结果：closed 表示已落盘并通知 Web；unconfirmed 表示仍有未确认写入。 */
 export type BridgeCloseResult =
-  | { readonly status: 'closed' }
+  | { readonly status: 'closed'; readonly pdfHistory?: PdfAnnotationHistory }
   | { readonly status: 'unconfirmed'; readonly reason: string }
 
 export type BridgeFlushResult =
@@ -141,6 +143,9 @@ export function createBridgeHostSession(
   let flushRequestId: string | null = null
   let drainStage = 'final-flush'
   let webPending: number | null = null
+  let pdfHistory:
+    | { revision: number; history: PdfAnnotationHistory }
+    | undefined
 
   const diagnoseDrain = (event: string): void => {
     console.info('reader-bridge-drain', {
@@ -192,7 +197,8 @@ export function createBridgeHostSession(
     buildOutbound('restore', {
       data: snapshot.data,
       progress: snapshot.progress,
-      revision: snapshot.revision
+      revision: snapshot.revision,
+      ...(options.pdfHistory && { pdfHistory: options.pdfHistory })
     })
 
   const clearCloseTimer = (): void => {
@@ -262,7 +268,14 @@ export function createBridgeHostSession(
     const resolve = settleClose
     settleClose = null
     closePromise = null
-    resolve?.({ status: 'closed' })
+    const confirmedHistory =
+      disposeAfterDrain && pdfHistory?.revision === snapshot.revision
+        ? pdfHistory.history
+        : undefined
+    resolve?.({
+      status: 'closed',
+      ...(confirmedHistory && { pdfHistory: confirmedHistory })
+    })
   }
 
   // change/progress 共享写入路径：restore 前置校验、requestId 幂等、
@@ -453,6 +466,8 @@ export function createBridgeHostSession(
       status.pending === 0 &&
       status.revision === snapshot.revision
     ) {
+      if (options.pdfHistory && status.pdfHistory)
+        pdfHistory = { revision: snapshot.revision, history: status.pdfHistory }
       webDrained = true
       void completeClose()
     }
@@ -611,6 +626,7 @@ export function createBridgeHostSession(
     disposeAfterDrain = destroy
     webDrained = false
     webPending = null
+    pdfHistory = undefined
     drainStage = 'final-flush'
     const promise = new Promise<BridgeCloseResult>((resolve) => {
       settleClose = resolve
@@ -621,7 +637,8 @@ export function createBridgeHostSession(
     }, timeoutMs)
     const command = buildOutbound<BridgeCommandPayload>('command', {
       name: BRIDGE_COMMAND_FLUSH,
-      drainStatus: true
+      drainStatus: true,
+      ...(options.pdfHistory && destroy && { includePdfHistory: true })
     })
     flushRequestId = command.requestId
     diagnoseDrain('requested')

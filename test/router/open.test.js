@@ -28,6 +28,13 @@ jest.mock('../../app/src/native/webAssets', () => ({
 jest.mock('../../app/src/components/NativePdfReader', () => ({
   NativePdfReader: () => null
 }))
+jest.mock('../../src/nativePdf/annotationController', () => ({
+  nativeAnnotationControllerStore: {
+    get: jest.fn(() => {
+      throw new Error('EPUB routing must not open a native PDF history session')
+    })
+  }
+}))
 jest.mock('expo-crypto', () => ({
   randomUUID: () => jest.requireActual('node:crypto').randomUUID()
 }))

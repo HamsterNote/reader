@@ -14,3 +14,18 @@ export function getSelectionGroup(
         .sort((a, b) => a.selectionGroup!.index - b.selectionGroup!.index)
     : [target]
 }
+
+export function replaceSelectionGroup(
+  ranges: readonly ReaderSelectionRange[],
+  group: readonly ReaderSelectionRange[],
+  replacement: readonly ReaderSelectionRange[]
+): ReaderSelectionRange[] {
+  const ids = new Set(group.map(({ id }) => id))
+  const index = ranges.findIndex(({ id }) => ids.has(id))
+  if (index < 0) return [...ranges]
+  return [
+    ...ranges.slice(0, index),
+    ...replacement,
+    ...ranges.slice(index).filter(({ id }) => !ids.has(id))
+  ]
+}
