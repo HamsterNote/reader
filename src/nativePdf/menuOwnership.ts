@@ -29,6 +29,7 @@ export function reduceNativeMenu(
     return { state: { owner: null, value: update.value }, ignored: false }
   let owner = state.owner
   if (update.source === 'native-selection-end') owner = 'native'
+  else if (update.source === 'native-selection-cancelled') owner = null
   else if (update.source === 'web-menu' || update.source === 'web-panel')
     owner = 'web'
   else if (update.source === 'close' || update.source === 'app-state')

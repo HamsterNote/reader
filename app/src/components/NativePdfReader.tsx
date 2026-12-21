@@ -2078,6 +2078,14 @@ export const NativePdfReader = forwardRef<ReaderWebViewHandle, Props>(
         requestNativeOcr(event.pages, event.textAvailability ?? {})
       if (event.type === 'rect' || event.type === 'stroke')
         handleDrawEvent(event)
+      if (event.type === 'cancelled') {
+        // A cancelled native gesture must retire the WebView popover as well.
+        // Otherwise its last native selection stays armed and a later WebView
+        // event can make a cancelled gesture visible or commit-able again.
+        post({ type: 'dismiss' })
+        setPanelOpen(false)
+        setMenuWithSource(null, 'native-selection-cancelled')
+      }
       if (event.type === 'selection' && event.phase === 'end') {
         webEditRejected.current = false
         // The native surface owns the gesture and emits the canonical
