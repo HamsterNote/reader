@@ -1,5 +1,5 @@
 {
-  "command": "yarn check:browser",
+  "command": "node scripts/ham547-old-web-v2-check.mjs",
   "offline": true,
   "cases": [
     {
