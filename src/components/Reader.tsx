@@ -1549,6 +1549,7 @@ export function Reader({
   const [commentTarget, setCommentTarget] =
     useState<CommentSidebarTarget | null>(null)
   const [commentSession, setCommentSession] = useState(0)
+  const commentScope = useRef(0)
   const [viewerCommentRanges, setViewerCommentRanges] = useState<
     readonly ReaderSelectionRange[] | undefined
   >()
@@ -1576,7 +1577,11 @@ export function Reader({
   const closeComments = useCallback(() => setCommentTarget(null), [])
   useLayoutEffect(() => {
     closeComments()
+    commentOrigin.current = null
     setCommentSession((session) => session + 1)
+    return () => {
+      commentScope.current += 1
+    }
   }, [closeComments, currentFileKey, document, engineSource])
 
   const openComments = useCallback((target: CommentSidebarTarget) => {
@@ -1593,9 +1598,11 @@ export function Reader({
   const restoreCommentFocus = useCallback(() => {
     const origin = commentOrigin.current
     commentOrigin.current = null
-    if (origin?.isConnected && !origin.closest('[inert]'))
+    if (origin?.isConnected && !origin.closest('[inert]')) {
       origin.focus({ preventScroll: true })
-    else commentTrigger.current?.focus({ preventScroll: true })
+      if (origin.ownerDocument.activeElement === origin) return
+    }
+    commentTrigger.current?.focus({ preventScroll: true })
   }, [])
   const openHighlightThread = useCallback(
     (id: string) => {
@@ -2493,7 +2500,9 @@ export function Reader({
 
   const handleDefaultCommentHighlight = useCallback(
     async (range: ReaderSelectionRange) => {
+      const scope = commentScope.current
       const result = await onCommentHighlight?.(range)
+      if (scope !== commentScope.current) return result ?? range
       if (hasCommentSidebar) {
         popoverSelectionRef.current?.clear()
         openComments({ highlightId: (result ?? range).id, focus: 'composer' })

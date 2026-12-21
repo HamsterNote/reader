@@ -47,6 +47,14 @@ function Fixture({
       >
         打开评论
       </button>
+      <button
+        type='button'
+        onClick={() =>
+          setSidebarTarget({ focus: 'composer', highlightId: 'range-b' })
+        }
+      >
+        评论第二处高亮
+      </button>
       <CommentSidebar
         id='comments'
         target={sidebarTarget}
@@ -65,6 +73,50 @@ function Fixture({
 }
 
 describe('CommentSidebar', () => {
+  it('keeps associated comments navigable when the host is read-only', () => {
+    const jump = vi.fn()
+    render(
+      <CommentSidebar
+        id='comments'
+        target={{ focus: 'close' }}
+        comments={[initial]}
+        highlightText={highlights}
+        loadError='部分评论未能加载'
+        onClose={vi.fn()}
+        onJump={jump}
+        restoreFocus={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('部分评论未能加载')
+    expect(screen.getByRole('button', { name: '关闭评论' })).toHaveFocus()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '删除' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'First highlight' }))
+    expect(jump).toHaveBeenCalledWith('range-a')
+  })
+
+  it('starts a fresh unsent draft when opened for another highlight', async () => {
+    const save = vi.fn<ReaderCommentsChangeHandler>()
+    render(<Fixture save={save} onJump={vi.fn()} />)
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'first unsent draft' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: '评论第二处高亮' }))
+    const input = screen.getByRole('textbox')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('')
+    expect(input).toHaveAccessibleDescription('Second highlight')
+    fireEvent.change(input, { target: { value: 'bound to second highlight' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(await screen.findByText('bound to second highlight')).toBeVisible()
+    expect(save).toHaveBeenCalledWith(
+      [initial, expect.objectContaining({ highlightIds: ['range-b'] })],
+      expect.objectContaining({ source: 'add', highlightIds: ['range-b'] })
+    )
+  })
+
   it('reopens a pending draft and retries with its original highlight after a delayed rejection', async () => {
     let rejectSave!: (error: Error) => void
     const pendingSave = new Promise<void>((_resolve, reject) => {
@@ -84,7 +136,8 @@ describe('CommentSidebar', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '打开评论' }))
     expect(screen.getByRole('textbox')).toHaveValue('retain this draft')
-    expect(screen.getByRole('textbox')).toBeDisabled()
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
     // Reject while the sidebar is closed as well, so the next open has to
     // recover the draft and its binding without a highlight in the open target.
     fireEvent.click(screen.getByRole('button', { name: '关闭评论' }))
@@ -92,9 +145,9 @@ describe('CommentSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开评论' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('offline')
     expect(screen.getByRole('textbox')).toHaveValue('retain this draft')
-    expect(
-      screen.getByText('First highlight', { selector: 'label span' })
-    ).toBeVisible()
+    expect(screen.getByRole('textbox')).toHaveAccessibleDescription(
+      /First highlight/
+    )
     expect(screen.getAllByRole('article')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     expect(

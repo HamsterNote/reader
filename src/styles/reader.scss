@@ -547,8 +547,6 @@
     width: min(240px, 78vw);
     flex-direction: column;
     box-sizing: border-box;
-    color: var(--hn-color-text);
-    background: var(--hn-color-surface-hover);
     border-right: 1px solid var(--hn-color-border);
     border-radius: 0 12px 12px 0;
     box-shadow: 12px 0 32px rgba(17, 24, 39, 0.12);
@@ -561,6 +559,11 @@
       transform 220ms ease,
       opacity 180ms ease,
       visibility 0s linear 220ms;
+
+    &:not(.hamster-reader__comment-sidebar) {
+      color: var(--hn-color-text);
+      background: var(--hn-color-surface-hover);
+    }
 
     &--open {
       // 打开后的侧栏是前景面板：窄栏中它会伸到右侧阅读进度条（z-index 12）
@@ -582,6 +585,7 @@
   &__page-browser#{&}__comment-sidebar {
     inset: var(--reader-comment-panel-top, 0px) 0
       var(--reader-comment-panel-bottom, 0px) auto;
+    inline-size: min(240px, 78vw, 100%);
     border-inline-start: 1px solid var(--hn-color-border);
     border-right: 0;
     border-radius: 12px 0 0 12px;
@@ -590,6 +594,11 @@
 
     &.hamster-reader__page-browser--open {
       transform: translateX(var(--hamster-reader-page-browser-drag-x, 0px));
+
+      @starting-style {
+        opacity: 0;
+        transform: translateX(100%);
+      }
     }
   }
 
@@ -618,126 +627,9 @@
     }
   }
 
-  &__comment-sidebar,
-  &__comment-toggle {
-    :focus-visible,
-    &:focus-visible {
-      outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
-      outline-offset: -2px;
-    }
-  }
-
-  &__comment-sidebar {
-    overflow: hidden;
-    font-size: 13px;
-    contain: inline-size;
-  }
-
-  &__comment-threads {
-    flex: 1 1 auto;
-    min-height: 0;
-    padding: 4px 12px 12px;
-    overflow: auto;
-    overscroll-behavior: contain;
-
-    ol {
-      display: grid;
-      gap: 8px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    ol ol {
-      margin: 8px 0 0 min(12px, max(0px, 100% - 145px));
-      padding-left: 6px;
-      border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-    }
-  }
-
-  &__comment-entry {
-    padding: 8px;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-    border-radius: 8px;
-    overflow-wrap: anywhere;
-
-    p {
-      margin: 0 0 8px;
-      white-space: pre-wrap;
-    }
-  }
-
-  &__comment-composer {
-    padding: 10px 12px 12px;
-    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-
-    label {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      align-items: center;
-      gap: 6px;
-    }
-
-    textarea {
-      grid-column: 1 / -1;
-      box-sizing: border-box;
-      width: 100%;
-      max-height: 24dvh;
-      margin-bottom: 8px;
-      padding: 6px;
-      color: inherit;
-      background: transparent;
-      border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
-      border-radius: 6px;
-      font: inherit;
-      resize: vertical;
-    }
-  }
-
-  &__comment-context,
-  &__comment-chip {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__comment-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-
-    button {
-      min-width: 0;
-      min-height: 28px;
-      padding: 2px 6px;
-      color: inherit;
-      background: color-mix(in srgb, currentColor 6%, transparent);
-      border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-      border-radius: 6px;
-      font: inherit;
-      cursor: pointer;
-
-      &:hover:not(:disabled) {
-        border-color: var(--hamster-reader-theme-color, #2563eb);
-      }
-
-      &:disabled {
-        opacity: 0.55;
-        cursor: default;
-      }
-    }
-
-    & + & {
-      margin-top: 6px;
-    }
-  }
-
-  &__comment-error {
-    margin: 0;
-    padding: 6px 12px;
-    color: #b91c1c;
-    overflow-wrap: anywhere;
+  &__comment-toggle:focus-visible {
+    outline: 2px solid var(--hamster-reader-theme-color, #2563eb);
+    outline-offset: -2px;
   }
 
   @media (max-width: 500px) {
@@ -1988,7 +1880,7 @@
     color-scheme: dark;
   }
 
-  .hamster-reader__page-browser {
+  nav.hamster-reader__page-browser {
     color: #e2e8f0;
     background: #0f172a;
     border-right-color: #334155;
@@ -2004,10 +1896,6 @@
     color: #e2e8f0;
     background: #0f172a;
     border-color: #334155;
-  }
-
-  .hamster-reader__comment-error {
-    color: #fca5a5;
   }
 
   .hamster-reader__page-browser-title,
