@@ -1646,9 +1646,96 @@ try {
     })
   }
 
+  // ---- C18 放大后单指惯性滚动与横向平移 ----
+  {
+    const swipe = async (from, to, steps = 4) => {
+      await touch('touchStart', [{ id: 1, ...from }])
+      for (let step = 1; step <= steps; step++) {
+        const ratio = step / steps
+        await touch('touchMove', [
+          {
+            id: 1,
+            x: from.x + (to.x - from.x) * ratio,
+            y: from.y + (to.y - from.y) * ratio
+          }
+        ])
+        await wait(8)
+      }
+      await touch('touchEnd', [])
+    }
+
+    const start = await hardReset()
+    const baseline = start.scale
+    const marker = start.anchor
+    assert(marker, 'C18 marker missing')
+    await pinchTo(marker, 80, 160)
+    const zoomed = await metrics()
+    near(zoomed.scale / baseline, 2, 0.02, 'C18 zoomed 2x')
+    assert.equal(zoomed.touchAction, 'none', 'C18 zoomed touch-action none')
+
+    const before = zoomed.scrollTop
+    await swipe({ x: 200, y: 500 }, { x: 200, y: 320 })
+    await frame()
+    const released = await metrics()
+    assert(
+      released.scrollTop > before + 10,
+      `C18 zoomed drag scrolls (${before} -> ${released.scrollTop})`
+    )
+    await wait(350)
+    const later = await metrics()
+    assert(
+      later.scrollTop > released.scrollTop + 20,
+      `C18 zoomed inertia continues (${released.scrollTop} -> ${later.scrollTop})`
+    )
+    await wait(900)
+    const settled = await metrics()
+    assert.equal(settled.transform, '', 'C18 inertia settles cleanly')
+
+    const horizontalBefore = settled.scrollLeft
+    await touch('touchStart', [{ id: 1, x: 280, y: 360 }])
+    for (let step = 1; step <= 4; step++) {
+      await touch('touchMove', [{ id: 1, x: 280 - step * 30, y: 360 }])
+      await frame()
+    }
+    const duringHorizontal = await metrics()
+    await finish()
+    assert(
+      duringHorizontal.scrollLeft > horizontalBefore + 30,
+      `C18 zoomed horizontal pan still works (${horizontalBefore} -> ${duringHorizontal.scrollLeft})`
+    )
+    await wait(1000)
+
+    await hardReset()
+    const baseBefore = (await metrics()).scrollTop
+    await swipe({ x: 200, y: 500 }, { x: 200, y: 320 })
+    await frame()
+    const baseReleased = await metrics()
+    await wait(350)
+    const baseLater = await metrics()
+    assert(
+      baseLater.scrollTop > baseReleased.scrollTop + 20,
+      `C18 baseline inertia continues (${baseReleased.scrollTop} -> ${baseLater.scrollTop})`
+    )
+    report.cases.push({
+      case: 'C18',
+      zoomed: {
+        before,
+        released: released.scrollTop,
+        later: later.scrollTop,
+        horizontalBefore,
+        horizontalDuring: duringHorizontal.scrollLeft
+      },
+      baseline: {
+        before: baseBefore,
+        released: baseReleased.scrollTop,
+        later: baseLater.scrollTop
+      }
+    })
+  }
+
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)
   console.log(JSON.stringify(report, null, 2))
-  console.log('PASS C1–C15 pdf pinch zoom (Chromium CDP touch)')
+  console.log('PASS C1–C18 pdf pinch zoom (Chromium CDP touch)')
 } finally {
   await browser?.close()
   await server.close()

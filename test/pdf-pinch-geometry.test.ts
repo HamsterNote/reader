@@ -3,10 +3,15 @@ import { describe, expect, it } from 'vitest'
 import {
   PDF_PINCH_MAX_FACTOR,
   PDF_PINCH_MIN_FACTOR,
+  PDF_PINCH_FLING_MAX_VELOCITY,
   PDF_PINCH_OVERSCROLL_LIMIT,
   clampToSafeViewport,
   dampedOverscroll,
+  flingDistance,
+  flingStopped,
+  flingVelocityAfter,
   isAtBaseline,
+  panReleaseVelocity,
   pinchTargetScale,
   reboundOffset
 } from '../src/pdf/pdfPinchGeometry'
@@ -83,5 +88,48 @@ describe('isAtBaseline', () => {
   it('treats sub-0.1% differences as the baseline', () => {
     expect(isAtBaseline(1.0005, 1)).toBe(true)
     expect(isAtBaseline(1.02, 1)).toBe(false)
+  })
+})
+
+describe('panReleaseVelocity', () => {
+  const sample = (x: number, y: number, at: number) => ({ x, y, at })
+
+  it('estimates scroll velocity opposite to finger movement', () => {
+    const velocity = panReleaseVelocity(
+      [sample(100, 500, 0), sample(100, 400, 100)],
+      100
+    )
+    expect(velocity.x).toBe(0)
+    expect(velocity.y).toBeCloseTo(1, 6)
+  })
+
+  it('ignores stale samples outside the release window', () => {
+    const velocity = panReleaseVelocity(
+      [sample(100, 500, 0), sample(100, 400, 100), sample(100, 400, 260)],
+      300
+    )
+    expect(velocity).toEqual({ x: 0, y: 0 })
+  })
+
+  it('clamps speed and ignores slow releases', () => {
+    const fast = panReleaseVelocity([sample(0, 0, 0), sample(0, -1000, 10)], 10)
+    expect(fast.y).toBe(PDF_PINCH_FLING_MAX_VELOCITY)
+    const slow = panReleaseVelocity([sample(0, 0, 0), sample(0, -2, 100)], 100)
+    expect(slow).toEqual({ x: 0, y: 0 })
+  })
+})
+
+describe('fling decay', () => {
+  it('decays velocity and accumulates distance monotonically', () => {
+    const velocity = flingVelocityAfter(1, 100)
+    expect(velocity).toBeLessThan(1)
+    expect(velocity).toBeGreaterThan(0)
+    expect(flingDistance(1, 100)).toBeGreaterThan(0)
+    expect(flingDistance(1, 200)).toBeGreaterThan(flingDistance(1, 100))
+  })
+
+  it('stops below the velocity threshold', () => {
+    expect(flingStopped({ x: 0, y: 0.01 })).toBe(true)
+    expect(flingStopped({ x: 0, y: 0.2 })).toBe(false)
   })
 })
