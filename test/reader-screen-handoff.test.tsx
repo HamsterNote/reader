@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor
 } from '@testing-library/react'
@@ -34,6 +35,19 @@ import type {
   BridgeCloseResult,
   BridgeHostSnapshot
 } from '../src/bridge/hostSession'
+import type { BridgeRestorePayload } from '../src/bridge/protocol'
+import { createReaderHostSession } from '../src/host/readerHostSession'
+import { createReaderSnapshotCoordinator } from '../src/host/readerSnapshotCoordinator'
+import { createWebBridgeClient } from '../webview/src/bridgeClient'
+import {
+  AnnotationHistoryContext,
+  PdfAnnotationHistoryContext,
+  useAnnotationHistory
+} from '../src/components/Reader/useAnnotationHistory'
+import { IntermediateDocumentTextViewer } from '../src/components/IntermediateDocumentViewer/IntermediateDocumentTextViewer'
+import { DefaultHighlightPopover } from '../src/components/DefaultPopover'
+import { createNativeCommentController } from '../src/nativePdf/commentController'
+import type { ReaderComment } from '../src/types/comments'
 import type {
   HostDocumentRecord,
   HostDocumentSummary
@@ -52,13 +66,19 @@ import * as pdfRouting from '../src/nativePdf/routing'
 import { stageReaderDocument } from '../app/src/native/webAssets'
 import { pickLegacyJsonAndImport } from '../app/src/native/documents'
 import { createDocumentFileId } from '../src/host/fileIdentity'
-import type { ReaderSelectionRange } from '../src/types/selection'
+import type {
+  ReaderSelectionRange,
+  ReaderSelectionRef
+} from '../src/types/selection'
+import { crossPageDocument, crossPageRange } from './fixtures/pdf-cross-page'
+import { mockElementSize, resizeObserverMock } from './setup'
 
 type TestBinding = {
   readonly identity: PdfIdentity
   readonly canWrite: (identity: PdfIdentity) => boolean
   readonly assertWriter: (identity: PdfIdentity) => void
   readonly onReady?: (identity: PdfIdentity) => void
+  readonly pdfHistory?: BridgeRestorePayload['pdfHistory']
 }
 
 type OuterWebProps = {
@@ -481,18 +501,31 @@ function nativeIdentity(): PdfIdentity {
   ) as PdfIdentity
 }
 
-async function drainCommands(identity: PdfIdentity) {
+async function drainCommands(
+  identity: PdfIdentity,
+  acknowledgePosition = false
+) {
   const completed = new Set<string>()
   for (let index = 0; index < 40; index++) {
     const command = host.native.command as PdfCommand | null
     if (!command || completed.has(command.requestId)) return
     completed.add(command.requestId)
+    if (acknowledgePosition && command.type === 'restoreComplete') {
+      await emitFor(identity, { ...identity, type: 'displayed', pageNumber: 1 })
+      await emitFor(identity, { ...identity, type: 'restored', pageNumber: 1 })
+    }
+    const position =
+      command.type === 'navigate' && acknowledgePosition
+        ? geometryEvent(identity, command.pageNumber)
+        : undefined
     await act(async () => {
       host.native.onPdfEvent({
         nativeEvent: {
           ...identity,
           type: 'complete',
-          requestId: command.requestId
+          requestId: command.requestId,
+          positionGeometry:
+            position?.type === 'geometry' ? position.pages : undefined
         }
       })
     })
@@ -518,14 +551,17 @@ async function drainPaneCommands(identity: PdfIdentity) {
   throw new Error('native pane command queue did not drain')
 }
 
-async function loadNative(pageCount = 200): Promise<PdfIdentity> {
+async function loadNative(
+  pageCount = 200,
+  acknowledgePosition = false
+): Promise<PdfIdentity> {
   const identity = nativeIdentity()
   await act(async () => {
     host.native.onPdfEvent({
       nativeEvent: { ...identity, type: 'loaded', pageCount }
     })
   })
-  await drainCommands(identity)
+  await drainCommands(identity, acknowledgePosition)
   return identity
 }
 
@@ -674,6 +710,448 @@ async function emitWebRanges(
   })
 }
 
+async function connectTextBridge(
+  store: ReaderDataStore,
+  getHistory?: Parameters<typeof createWebBridgeClient>[0]['getPdfHistory']
+) {
+  const { handoff, record } = host.outerProps!
+  const sessionId = handoff!.identity.sessionId
+  const sourceToken = `source-${sessionId}`
+  const restores: BridgeRestorePayload[] = []
+  const session = createReaderHostSession({
+    sessionId,
+    sourceToken,
+    descriptor: {
+      fileId: record!.fileId,
+      fileUrl: record!.cachedUri,
+      format: 'pdf'
+    },
+    confirmedSnapshot: record!.snapshot,
+    pdfHistory: handoff!.pdfHistory,
+    persist: (next, previous) =>
+      store.saveRebasedSnapshot(record!.fileId, previous!, next, () =>
+        handoff!.assertWriter(handoff!.identity)
+      ),
+    sendToWeb: (message) => client.handleMessage(message)
+  })
+  const client = createWebBridgeClient({
+    sessionId,
+    sourceToken,
+    getPdfHistory: getHistory,
+    post: (raw) => {
+      session.handleRawMessage(raw).catch(() => undefined)
+    },
+    onRestore: (payload) => restores.push(payload)
+  })
+  await act(async () => {
+    client.start()
+    handoff!.onReady!(handoff!.identity)
+  })
+  host.webClose.mockImplementation(() =>
+    session.close(undefined, { handoff: true })
+  )
+  return { client, restored: restores[0]! }
+}
+
+describe('same-pane renderer handoff preserves V5 data and in-memory history', () => {
+  async function startText(document: HostDocumentRecord) {
+    vi.stubGlobal('__DEV__', false)
+    const store = new ReaderDataStore(host.storage)
+    await store.upsert(document)
+    render(<ReaderScreen record={document} store={store} {...directProps} />)
+    await screen.findByTestId('web-reader')
+    return store
+  }
+
+  async function switchMode(mode: 'Layout' | 'Text') {
+    await act(async () => fireEvent.click(screen.getByText(mode)))
+    if (mode === 'Layout') {
+      await screen.findByTestId('native-pdf-view')
+      await loadNative()
+      await waitForNativeReady()
+    } else {
+      await screen.findByTestId('web-reader')
+    }
+  }
+
+  it.each(['edit', 'delete'] as const)(
+    'replays a saved cross-page Text highlight %s locally and after a PDFKit handoff',
+    async (action) => {
+      const document = makeRecord(`f_${'9'.repeat(32)}`)
+      const base = restoreReaderSnapshot(document.snapshot.data)
+      const original = crossPageRange(false)
+      const ranges =
+        action === 'edit'
+          ? [original]
+          : [
+              {
+                ...original,
+                end: { selectionId: 'page-1', offset: 8 },
+                text: 'previous'
+              },
+              {
+                ...original,
+                id: 'saved-fragment',
+                start: { selectionId: 'page-2', offset: 0 },
+                text: 'abcdefg',
+                selectionGroup: { id: 'logical', index: 1 }
+              }
+            ]
+      const initial = { ...base, data: { renderMode: 'text' as const, ranges } }
+      const store = await startText({
+        ...document,
+        snapshot: {
+          ...document.snapshot,
+          data: serializeReaderSnapshot(initial)
+        }
+      })
+      const ref = createRef<ReaderSelectionRef>()
+      const source = crossPageDocument(false)
+      const onUpdateRange = vi.fn()
+      const onRemoveRange = vi.fn()
+      let getHistory:
+        | (() => ReturnType<
+            ReturnType<typeof useAnnotationHistory>['getHistory']
+          >)
+        | undefined
+      const web = await connectTextBridge(store, () => getHistory?.())
+      function Text() {
+        const [shown, setShown] = useState(ranges)
+        const history = useAnnotationHistory({
+          enabled: true,
+          initialValue: {
+            ranges,
+            rects: [],
+            selectedRangeId: original.id,
+            selectedRectId: null
+          },
+          onChange: (next) => {
+            setShown(next.ranges)
+            web.client.sendChange(
+              serializeReaderSnapshot({
+                ...initial,
+                data: { ...initial.data, ranges: next.ranges }
+              })
+            )
+          }
+        })
+        useEffect(() => {
+          getHistory = history.getHistory
+        }, [history])
+        return (
+          <PdfAnnotationHistoryContext.Provider value={{}}>
+            <AnnotationHistoryContext.Provider value={history}>
+              <IntermediateDocumentTextViewer
+                document={source}
+                isPdf
+                overlayRectType='px'
+                textReadingProgress={{ currentPageNumber: 2 }}
+                ranges={shown}
+                selectedRangeId={original.id}
+                selectionRef={ref}
+                onLinkedDataChange={(next) => setShown(next.items)}
+                onUpdateRange={onUpdateRange}
+                onRemoveRange={onRemoveRange}
+              />
+              {action === 'delete' && (
+                <DefaultHighlightPopover
+                  highlightColor={undefined}
+                  selectionRef={ref}
+                  selectedRangeId={original.id}
+                  ranges={shown}
+                  onRemoveRange={onRemoveRange}
+                />
+              )}
+            </AnnotationHistoryContext.Provider>
+          </PdfAnnotationHistoryContext.Provider>
+        )
+      }
+      const local = render(<Text />)
+      const viewer = screen.getByTestId('intermediate-document-text-viewer')
+      await act(async () => {
+        mockElementSize(viewer, { width: 600, height: 400 })
+        resizeObserverMock.trigger(viewer)
+      })
+      await screen.findByText('abcdefg')
+      if (action === 'edit') {
+        const rectsDescriptor = Object.getOwnPropertyDescriptor(
+          Range.prototype,
+          'getClientRects'
+        )
+        const caretDescriptor = Object.getOwnPropertyDescriptor(
+          window.document,
+          'caretRangeFromPoint'
+        )
+        try {
+          Object.defineProperty(Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: () => [new DOMRect(40, 100, 70, 20)]
+          })
+          const handle = await screen.findByRole('button', {
+            name: '调整高亮终点'
+          })
+          const lastText = viewer.querySelector(
+            '.hsn-selection-content [data-selection-start-offset]'
+          )!.firstChild!
+          const caret = window.document.createRange()
+          caret.setStart(lastText, 6)
+          caret.collapse(true)
+          Object.defineProperty(window.document, 'caretRangeFromPoint', {
+            configurable: true,
+            value: () => caret
+          })
+          handle.setPointerCapture = vi.fn()
+          fireEvent.pointerDown(handle, {
+            pointerId: 1,
+            pointerType: 'mouse',
+            button: 0
+          })
+          fireEvent.pointerUp(window.document, {
+            pointerId: 1,
+            clientX: 100,
+            clientY: 110
+          })
+          expect(onUpdateRange).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              end: { selectionId: 'page-2', offset: 6 }
+            })
+          )
+        } finally {
+          if (rectsDescriptor)
+            Object.defineProperty(
+              Range.prototype,
+              'getClientRects',
+              rectsDescriptor
+            )
+          else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+          if (caretDescriptor)
+            Object.defineProperty(
+              window.document,
+              'caretRangeFromPoint',
+              caretDescriptor
+            )
+          else Reflect.deleteProperty(window.document, 'caretRangeFromPoint')
+        }
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: '删除' }))
+        expect(onRemoveRange.mock.calls).toEqual([
+          ['saved'],
+          ['saved-fragment']
+        ])
+      }
+      expect(ref.current?.getAnnotationHistoryState()).toMatchObject({
+        pastCount: 1,
+        futureCount: 0
+      })
+      expect(await web.client.flushPending()).toBe(true)
+      const read = async () =>
+        restoreReaderSnapshot((await store.get(document.fileId))!.snapshot.data)
+          .data.ranges
+      const changed = await read()
+      expect(changed).toEqual(
+        action === 'edit'
+          ? [
+              expect.objectContaining({
+                id: 'saved',
+                end: { selectionId: 'page-2', offset: 6 }
+              })
+            ]
+          : []
+      )
+      act(() => expect(ref.current?.undo()).toBe(true))
+      expect(await web.client.flushPending()).toBe(true)
+      expect(await read()).toEqual(ranges)
+      act(() => expect(ref.current?.redo()).toBe(true))
+      expect(await web.client.flushPending()).toBe(true)
+      expect(await read()).toEqual(changed)
+
+      await switchMode('Layout')
+      local.unmount()
+      expect(await read()).toEqual(changed)
+      await act(async () => fireEvent.click(screen.getByText('撤销标注')))
+      expect(await read()).toEqual(ranges)
+      await act(async () => fireEvent.click(screen.getByText('重做')))
+      expect(await read()).toEqual(changed)
+    }
+  )
+
+  it('undoes and redoes a two-page Text highlight in PDFKit, then returns its history to Text', async () => {
+    const document = makeRecord(`f_${'7'.repeat(32)}`)
+    const initial = restoreReaderSnapshot(document.snapshot.data)
+    const store = await startText({
+      ...document,
+      snapshot: {
+        ...document.snapshot,
+        data: serializeReaderSnapshot({
+          ...initial,
+          data: { renderMode: 'text', ranges: [] }
+        })
+      }
+    })
+    const range = {
+      ...makeRange('cross-page', '#ffc107'),
+      end: { selectionId: 'page-2', offset: 4 },
+      rectsBySelectionId: {
+        'page-1': [{ x: 0, y: 5, width: 30, height: 10 }],
+        'page-2': [{ x: 0, y: 5, width: 25, height: 10 }]
+      }
+    }
+    const empty = {
+      ranges: [],
+      rects: [],
+      selectedRangeId: null,
+      selectedRectId: null
+    }
+    const saveWeb = vi.spyOn(store, 'saveRebasedSnapshot')
+    const saveNative = vi.spyOn(store, 'updateSnapshot')
+    const { result } = renderHook(() =>
+      useAnnotationHistory({
+        enabled: true,
+        initialValue: empty,
+        onChange: (next) =>
+          web.client.sendChange(
+            serializeReaderSnapshot({
+              ...initial,
+              data: { ...initial.data, renderMode: 'text', ranges: next.ranges }
+            })
+          )
+      })
+    )
+    const web = await connectTextBridge(store, () =>
+      result.current.getHistory()
+    )
+    act(() =>
+      result.current.setCheckpoint({ ...empty, ranges: [range] }, 'highlight')
+    )
+    expect(await web.client.flushPending()).toBe(true)
+    expect(saveWeb).toHaveBeenCalledTimes(1)
+    await switchMode('Layout')
+    const read = async () =>
+      restoreReaderSnapshot((await store.get(document.fileId))!.snapshot.data)
+    expect((await read()).data.ranges).toEqual([range])
+
+    const beforeHistoryWrites = saveNative.mock.calls.length
+    await act(async () => fireEvent.click(screen.getByText('撤销标注')))
+    expect((await read()).data.ranges).toEqual([])
+    await act(async () => fireEvent.click(screen.getByText('重做')))
+    expect((await read()).data.ranges).toEqual([range])
+    expect(saveNative).toHaveBeenCalledTimes(beforeHistoryWrites + 2)
+
+    await switchMode('Text')
+    const { restored } = await connectTextBridge(store)
+    expect(restoreReaderSnapshot(restored.data).data.ranges).toEqual([range])
+    const text = renderHook(() =>
+      useAnnotationHistory({
+        enabled: true,
+        initialValue: { ...empty, ranges: [range] },
+        initialHistory: restored.pdfHistory?.initial
+      })
+    ).result
+    expect(text.current.getStatus()).toMatchObject({
+      pastCount: 1,
+      futureCount: 0
+    })
+    act(() => expect(text.current.undo().target?.ranges).toEqual([]))
+    act(() => expect(text.current.redo().target?.ranges).toEqual([range]))
+    expect(saveWeb).toHaveBeenCalledTimes(1)
+  })
+
+  it('round-trips replies and an untouched comment thread through both host save paths', async () => {
+    const document = makeRecord(`f_${'8'.repeat(32)}`)
+    const range = makeRange('selected', '#ffc107')
+    const other = makeRange('untouched', '#ffc107')
+    const thread: ReaderComment[] = [
+      {
+        id: 'parent',
+        highlightIds: [range.id],
+        content: 'root',
+        parentId: null,
+        createdAt: 1
+      },
+      {
+        id: 'reply',
+        highlightIds: [range.id],
+        content: 'reply',
+        parentId: 'parent',
+        createdAt: 2,
+        updatedAt: 3
+      },
+      {
+        id: 'other',
+        highlightIds: [other.id],
+        content: 'other root',
+        parentId: null,
+        createdAt: 4,
+        updatedAt: 5
+      },
+      {
+        id: 'other-reply',
+        highlightIds: [other.id],
+        content: 'other reply',
+        parentId: 'other',
+        createdAt: 6
+      }
+    ]
+    const initial = {
+      ...restoreReaderSnapshot(document.snapshot.data),
+      data: { renderMode: 'text' as const, ranges: [range, other] },
+      comments: thread
+    }
+    const store = await startText({
+      ...document,
+      snapshot: { ...document.snapshot, data: serializeReaderSnapshot(initial) }
+    })
+    const { client } = await connectTextBridge(store)
+    const web = createReaderSnapshotCoordinator(initial)
+    const webEdited = thread.map((comment) =>
+      comment.id === 'parent'
+        ? { ...comment, content: 'web edit', updatedAt: 7 }
+        : comment
+    )
+    client.sendChange(serializeReaderSnapshot(web.updateComments(webEdited)))
+    expect(await client.flushPending()).toBe(true)
+    await switchMode('Layout')
+    const snapshot = (await store.get(document.fileId))!.snapshot
+    const nativeInitial = restoreReaderSnapshot(
+      snapshot.data,
+      snapshot.progress
+    )
+    expect(nativeInitial.comments).toEqual(webEdited)
+    const nativeEdited = webEdited.map((comment) =>
+      comment.id === 'reply'
+        ? { ...comment, content: 'native edit', updatedAt: 8 }
+        : comment
+    )
+    const committed = createNativeCommentController(
+      nativeInitial.comments
+    ).commit('native-reply-edit', nativeEdited)
+    expect(committed.status).toBe('changed')
+    const identity = nativeIdentity()
+    await act(async () => {
+      host.web.onMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            ...identity,
+            type: 'snapshot',
+            commitId: 'native-reply-edit',
+            data: serializeReaderSnapshot({
+              ...nativeInitial,
+              comments: nativeEdited
+            })
+          })
+        }
+      } as Parameters<NonNullable<WebViewProps['onMessage']>>[0])
+    })
+    await switchMode('Text')
+    const { restored } = await connectTextBridge(store)
+    const returned = restoreReaderSnapshot(restored.data, restored.progress)
+    expect(returned.comments).toEqual(nativeEdited)
+    expect(returned.comments.slice(2)).toEqual(thread.slice(2))
+    expect(returned.data.ranges).toEqual([range, other])
+    expect(restored.data).toMatchObject({ annotations: { version: 5 } })
+  })
+})
+
 describe('iOS native default entry (S01/S11/S13)', () => {
   it('keeps the normal Text/Layout entry available in release with shared mode persistence', async () => {
     vi.stubGlobal('__DEV__', false)
@@ -716,7 +1194,7 @@ describe('iOS native default entry (S01/S11/S13)', () => {
       alertButton('重试旧 Web 保存').onPress?.()
     })
     await screen.findByTestId('native-pdf-view')
-    await loadNative()
+    await loadNative(200, true)
     await waitForNativeReady()
     await waitFor(() =>
       expect(

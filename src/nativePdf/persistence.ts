@@ -10,6 +10,8 @@ export function enqueueRecoverableSave<T>(
   return previous.catch(() => undefined).then(task)
 }
 
+export const NATIVE_SAVE_DRAIN_TIMEOUT_MS = 15000
+
 export type NativeSaveOperation<T> = Readonly<{
   operationId: string
   execute: () => Promise<T>
@@ -86,7 +88,7 @@ export class NativeOperationQueue<T> {
       operationId,
       pending: this.operations.length
     })
-    this.pump()
+    if (this.head?.status !== 'failed') this.pump()
     return operation
   }
 
@@ -106,7 +108,26 @@ export class NativeOperationQueue<T> {
     return this.pump()
   }
 
-  async drain(): Promise<void> {
+  async drain(timeoutMs?: number): Promise<void> {
+    const acknowledgement = this.waitForAcknowledgements()
+    if (timeoutMs === undefined) return acknowledgement
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        acknowledgement,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('原生保存确认超时')),
+            timeoutMs
+          )
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async waitForAcknowledgements(): Promise<void> {
     const startedAt = Date.now()
     this.emit({
       event: 'drain-start',

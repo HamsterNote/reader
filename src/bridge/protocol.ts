@@ -74,6 +74,10 @@ export type BridgeRestorePayload = {
   readonly data: unknown
   readonly progress: unknown
   readonly revision: number
+  /** Pane-local handoff state, excluded from the persisted snapshot. */
+  readonly pdfHistory?: {
+    readonly initial?: import('../nativePdf/annotationController').PdfAnnotationHistory
+  }
 }
 
 /** ack 的 payload：确认对应 requestId 已按 revision 持久化。 */
@@ -97,6 +101,7 @@ export type BridgeCommandPayload = {
   readonly name: typeof BRIDGE_COMMAND_FLUSH | typeof BRIDGE_COMMAND_RESUME
   /** Optional v1 close diagnostics/checkpoint; old peers may still reply ready. */
   readonly drainStatus?: boolean
+  readonly includePdfHistory?: boolean
 }
 
 export type BridgeDrainStage =
@@ -112,6 +117,7 @@ export type BridgeDrainStatus = {
   readonly inputFrozen: boolean
   readonly revision: number | null
   readonly pending: number
+  readonly pdfHistory?: import('../nativePdf/annotationController').PdfAnnotationHistory
 }
 
 /** open 的 payload：文档描述。文件内容经宿主受控 URL/描述符交付，不走消息体。 */

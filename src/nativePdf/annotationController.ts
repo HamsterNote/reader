@@ -24,6 +24,13 @@ type NativeAnnotationHistoryEntry = {
   readonly after: NativeAnnotationSnapshot
 }
 
+/** In-memory annotation history exchanged when a pane changes renderers. */
+export type PdfAnnotationHistory = {
+  readonly past: readonly NativeAnnotationSnapshot[]
+  readonly present: NativeAnnotationSnapshot
+  readonly future: readonly NativeAnnotationSnapshot[]
+}
+
 export type AnnotationControllerResult =
   | { readonly status: 'changed'; readonly snapshot: NativeAnnotationSnapshot }
   | {
@@ -125,6 +132,39 @@ export function createNativeAnnotationController(initial?: ReaderData | null) {
 
   return {
     getSnapshot: (): NativeAnnotationSnapshot => current,
+    getHistory(): PdfAnnotationHistory {
+      let prior = current
+      const before = [...past].reverse().map(({ before, after }) => {
+        prior = applyNativeAnnotationPatch(
+          prior,
+          diffNativeAnnotationSnapshots(after, before, { history: 'undo' })
+        )
+        return prior
+      })
+      let following = current
+      const after = [...future].reverse().map(({ before, after }) => {
+        following = applyNativeAnnotationPatch(
+          following,
+          diffNativeAnnotationSnapshots(before, after, { history: 'redo' })
+        )
+        return following
+      })
+      return { past: before.reverse(), present: current, future: after }
+    },
+    replaceHistory({
+      past: before,
+      present,
+      future: after
+    }: PdfAnnotationHistory) {
+      const snapshots = [...before, present, ...after]
+      const entries = snapshots.slice(1).map((value, index) => ({
+        before: snapshots[index]!,
+        after: value
+      }))
+      current = present
+      past.splice(0, past.length, ...entries.slice(0, before.length))
+      future.splice(0, future.length, ...entries.slice(before.length).reverse())
+    },
     /** Controlled rehydration never creates a user history entry. */
     replaceSnapshot: (
       value: ReaderData | null | undefined,

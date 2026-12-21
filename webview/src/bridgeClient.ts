@@ -61,6 +61,7 @@ export type WebBridgeOptions = {
    * 但不应再产生新的编辑手势。
    */
   readonly onDrainingChange?: (draining: boolean) => void
+  readonly getPdfHistory?: () => BridgeDrainStatus['pdfHistory']
   /**
    * 关闭冲刷前的输入静默：UI 必须冻结输入，并等正在进行的手势完成提交
    * （提交产生的 change 会先入队）。未提供时视为已静默。
@@ -357,7 +358,11 @@ export function createWebBridgeClient(
           pending:
             (inFlight ? 1 : 0) +
             (pendingChange ? 1 : 0) +
-            (pendingProgress ? 1 : 0)
+            (pendingProgress ? 1 : 0),
+          ...(stage === 'complete' &&
+            command.includePdfHistory && {
+              pdfHistory: options.getPdfHistory?.()
+            })
         } satisfies BridgeDrainStatus)
       )
     }

@@ -62,6 +62,7 @@ import {
 } from '../../../src/pdf/pageRenderCensus'
 import {
   createReaderHostSession,
+  type ReaderHostSessionOptions,
   type ReaderHostSession
 } from '../../../src/host/readerHostSession'
 
@@ -70,6 +71,7 @@ export type ReaderWebViewHandoff = {
   readonly canWrite: (identity: PdfIdentity) => boolean
   readonly assertWriter: (identity: PdfIdentity) => void
   readonly onReady: (identity: PdfIdentity) => void
+  readonly pdfHistory?: ReaderHostSessionOptions['pdfHistory']
 }
 
 type ReaderWebViewProps = {
@@ -325,6 +327,7 @@ export const ReaderWebView = forwardRef<
         fileUrl: publicationUrl
       },
       confirmedSnapshot: record.snapshot,
+      pdfHistory: handoffRef.current?.pdfHistory,
       ocr: webViewOcrOptions(ocrEngine, ocrProps, handoffRef),
       persist: (snapshot, previous) => {
         const fence = () => {

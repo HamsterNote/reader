@@ -2,6 +2,7 @@ import { startNativePdfSurface } from './nativePdf'
 import { parseReaderSessionReplacement } from '../../src/bridge/sessionReplacement'
 import { createRef } from 'react'
 import type { ReaderProgressHandle } from '../../src/components/Reader'
+import { PdfAnnotationHistoryContext } from '../../src/components/Reader/useAnnotationHistory'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { ReaderSurface } from './ReaderSurface'
@@ -237,31 +238,38 @@ function startHostedReader(
         if (token !== generation) return
         root.render(
           <ReaderRootErrorBoundary key={`${document.fileId}:${token}`}>
-            <ReaderSurface
-              onEngineReady={() => {
-                if (token === generation && activeSessionId !== host.sessionId)
-                  bridge?.reportDocumentReady()
-              }}
-              onEngineError={(error) => {
-                if (token === generation) bridge?.reportEngineFailure(error)
-              }}
-              onEngineDisposal={(completion) =>
-                engineDisposals.push(completion)
-              }
-              progressRef={readerProgress}
-              source={documentHandle.source}
-              document={documentHandle.document}
-              initial={initial}
-              ocr={ocrSuspended ? undefined : ocr}
-              ocrEngine={bridge?.getOcrEngine()}
-              extraOCR={bridge?.getOcrProvider()}
-              onOcrEvent={(event) => {
-                if (token === generation) bridge?.sendOcrEvent(event)
-              }}
-              onChange={(data) => {
-                if (token === generation) bridge?.sendChange(data)
-              }}
-            />
+            <PdfAnnotationHistoryContext.Provider
+              value={restored.pdfHistory ?? null}
+            >
+              <ReaderSurface
+                onEngineReady={() => {
+                  if (
+                    token === generation &&
+                    activeSessionId !== host.sessionId
+                  )
+                    bridge?.reportDocumentReady()
+                }}
+                onEngineError={(error) => {
+                  if (token === generation) bridge?.reportEngineFailure(error)
+                }}
+                onEngineDisposal={(completion) =>
+                  engineDisposals.push(completion)
+                }
+                progressRef={readerProgress}
+                source={documentHandle.source}
+                document={documentHandle.document}
+                initial={initial}
+                ocr={ocrSuspended ? undefined : ocr}
+                ocrEngine={bridge?.getOcrEngine()}
+                extraOCR={bridge?.getOcrProvider()}
+                onOcrEvent={(event) => {
+                  if (token === generation) bridge?.sendOcrEvent(event)
+                }}
+                onChange={(data) => {
+                  if (token === generation) bridge?.sendChange(data)
+                }}
+              />
+            </PdfAnnotationHistoryContext.Provider>
           </ReaderRootErrorBoundary>
         )
       }
@@ -339,6 +347,7 @@ function startHostedReader(
         report('stable-progress')
         await readerProgress.current?.flush()
       },
+      getPdfHistory: () => readerProgress.current?.getPdfAnnotationHistory?.(),
       onError: (error) => {
         if (error.code === 'REVISION_MISMATCH') return
         let notice = document.getElementById('reader-save-error')
