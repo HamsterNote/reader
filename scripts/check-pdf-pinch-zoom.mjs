@@ -1646,9 +1646,642 @@ try {
     })
   }
 
+  // ---- C18 放大后单指惯性滚动与横向平移 ----
+  {
+    await page.setViewportSize({ width: 420, height: 720 })
+    const swipe = async (from, to, steps = 4) => {
+      await touch('touchStart', [{ id: 1, ...from }])
+      for (let step = 1; step <= steps; step++) {
+        const ratio = step / steps
+        await touch('touchMove', [
+          {
+            id: 1,
+            x: from.x + (to.x - from.x) * ratio,
+            y: from.y + (to.y - from.y) * ratio
+          }
+        ])
+        await wait(12)
+      }
+      await touch('touchEnd', [])
+    }
+
+    const start = await hardReset()
+    const baseline = start.scale
+    const marker = start.anchor
+    assert(marker, 'C18 marker missing')
+    await pinchTo(marker, 80, 160)
+    const zoomed = await metrics()
+    near(zoomed.scale / baseline, 2, 0.02, 'C18 zoomed 2x')
+    assert.equal(zoomed.touchAction, 'none', 'C18 zoomed touch-action none')
+
+    const before = zoomed.scrollTop
+    await swipe({ x: 200, y: 500 }, { x: 200, y: 320 }, 6)
+    await frame()
+    const released = await metrics()
+    assert(
+      released.scrollTop > before + 10,
+      `C18 zoomed drag scrolls (${before} -> ${released.scrollTop})`
+    )
+    await wait(350)
+    const later = await metrics()
+    assert(
+      later.scrollTop > released.scrollTop + 20,
+      `C18 zoomed inertia continues (${released.scrollTop} -> ${later.scrollTop})`
+    )
+    await wait(1300)
+    const settled = await metrics()
+    assert.equal(settled.transform, '', 'C18 inertia settles cleanly')
+
+    const horizontalBefore = settled.scrollLeft
+    await touch('touchStart', [{ id: 1, x: 280, y: 360 }])
+    for (let step = 1; step <= 4; step++) {
+      await touch('touchMove', [{ id: 1, x: 280 - step * 30, y: 360 }])
+      await frame()
+    }
+    const duringHorizontal = await metrics()
+    await finish()
+    assert(
+      duringHorizontal.scrollLeft > horizontalBefore + 30,
+      `C18 zoomed horizontal pan still works (${horizontalBefore} -> ${duringHorizontal.scrollLeft})`
+    )
+    await wait(1000)
+
+    await hardReset()
+    const baseBefore = (await metrics()).scrollTop
+    await swipe({ x: 200, y: 500 }, { x: 200, y: 320 }, 6)
+    await frame()
+    const baseReleased = await metrics()
+    await wait(350)
+    const baseLater = await metrics()
+    assert(
+      baseLater.scrollTop > baseReleased.scrollTop + 20,
+      `C18 baseline inertia continues (${baseReleased.scrollTop} -> ${baseLater.scrollTop})`
+    )
+    report.cases.push({
+      case: 'C18',
+      zoomed: {
+        before,
+        released: released.scrollTop,
+        later: later.scrollTop,
+        horizontalBefore,
+        horizontalDuring: duringHorizontal.scrollLeft
+      },
+      baseline: {
+        before: baseBefore,
+        released: baseReleased.scrollTop,
+        later: baseLater.scrollTop
+      }
+    })
+  }
+
+  // ---- C19 放大后起步跟随与惯性中再次拖动 ----
+  {
+    const installTrace = async () => {
+      await page.evaluate(() => {
+        const container = document.querySelector(
+          '.hamster-reader__pdf-viewer-container'
+        )
+        if (!window.__c19) {
+          const state = {
+            pointers: [],
+            scrolls: [],
+            down: null,
+            downTop: 0
+          }
+          window.__c19 = state
+          document.addEventListener(
+            'pointerdown',
+            (event) => {
+              if (event.pointerType !== 'touch') return
+              state.down = {
+                x: event.clientX,
+                y: event.clientY,
+                t: performance.now()
+              }
+              state.downTop = container.scrollTop
+            },
+            { capture: true, passive: true }
+          )
+          document.addEventListener(
+            'pointermove',
+            (event) => {
+              if (event.pointerType !== 'touch') return
+              state.pointers.push({
+                t: performance.now(),
+                x: event.clientX,
+                y: event.clientY
+              })
+            },
+            { capture: true, passive: true }
+          )
+          container.addEventListener(
+            'scroll',
+            () => {
+              state.scrolls.push({
+                t: performance.now(),
+                top: container.scrollTop
+              })
+            },
+            { passive: true }
+          )
+        }
+        window.__c19.pointers = []
+        window.__c19.scrolls = []
+        window.__c19.down = null
+        window.__c19.downTop = container.scrollTop
+      })
+    }
+    const readTrace = () => page.evaluate(() => ({ ...window.__c19 }))
+    const dragTiming = (trace) => {
+      const down = trace.down
+      assert(down, 'C19 pointerdown missing')
+      const move = trace.pointers.find(
+        (point) => point.x !== down.x || point.y !== down.y
+      )
+      assert(move, 'C19 first pointer displacement missing')
+      const scroll = trace.scrolls.find(
+        (entry) =>
+          entry.t >= move.t && Math.abs(entry.top - trace.downTop) > 0.5
+      )
+      assert(scroll, 'C19 first scroll after displacement missing')
+      return {
+        firstDisplacement: {
+          t: move.t,
+          dx: move.x - down.x,
+          dy: move.y - down.y
+        },
+        firstScroll: {
+          t: scroll.t,
+          top: scroll.top,
+          delta: scroll.top - trace.downTop
+        },
+        delay: Number((scroll.t - move.t).toFixed(1))
+      }
+    }
+    const stepDrag = async (from, to, steps = 5, strict = true) => {
+      await installTrace()
+      await touch('touchStart', [{ id: 1, ...from }])
+      for (let step = 1; step <= steps; step++) {
+        const ratio = step / steps
+        await touch('touchMove', [
+          {
+            id: 1,
+            x: from.x + (to.x - from.x) * ratio,
+            y: from.y + (to.y - from.y) * ratio
+          }
+        ])
+        if (step < steps) await wait(20)
+      }
+      await touch('touchEnd', [])
+      const trace = await readTrace()
+      const timing = dragTiming(trace)
+      if (strict) {
+        assert(
+          timing.delay <= 50,
+          `C19 first displacement to scroll took ${timing.delay}ms`
+        )
+        const expected = -timing.firstDisplacement.dy
+        near(
+          timing.firstScroll.delta,
+          expected,
+          2,
+          'C19 first scroll follows first displacement without jump'
+        )
+      }
+      return timing
+    }
+
+    const start = await hardReset()
+    const baseline = start.scale
+    const marker = start.anchor
+    assert(marker, 'C19 marker missing')
+    await pinchTo(marker, 80, 160)
+    const zoomed = await metrics()
+    near(zoomed.scale / baseline, 2, 0.02, 'C19 zoomed 2x')
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 300
+      container.scrollLeft = 80
+    })
+    await frame()
+
+    const drags = []
+    for (let index = 0; index < 3; index++) {
+      let inertiaDelta = 0
+      if (index > 0) {
+        const beforeWait = (await metrics()).scrollTop
+        await wait(40)
+        const duringInertia = (await metrics()).scrollTop
+        inertiaDelta = duringInertia - beforeWait
+        assert(
+          inertiaDelta > 1,
+          `C19 inertia still active before drag ${index + 1} (${beforeWait} -> ${duringInertia})`
+        )
+      }
+      const timing = await stepDrag({ x: 200, y: 460 }, { x: 200, y: 420 }, 5)
+      drags.push({ ...timing, inertiaDelta })
+    }
+
+    await hardReset()
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 300
+      container.scrollLeft = 0
+    })
+    await frame()
+    const baselineTiming = await stepDrag(
+      { x: 200, y: 460 },
+      { x: 200, y: 420 },
+      5,
+      false
+    )
+    report.cases.push({
+      case: 'C19',
+      zoomedDrags: drags,
+      baseline: baselineTiming
+    })
+  }
+
+  // ---- C20 惯性期间通过页码/锚点入口跳转 ----
+  {
+    const setupInertia = async () => {
+      await hardReset(3, '?viewer')
+      const start = await metrics()
+      const marker = start.anchor
+      assert(marker, 'C20 marker missing')
+      await pinchTo(marker, 80, 160)
+      const zoomed = await metrics()
+      near(zoomed.scale / start.scale, 2, 0.02, 'C20 zoomed 2x')
+      await page.evaluate(() => {
+        const container = document.querySelector(
+          '.hamster-reader__pdf-viewer-container'
+        )
+        container.scrollTop = 1300
+        container.scrollLeft = 80
+      })
+      await frame()
+      await touch('touchStart', [{ id: 1, x: 200, y: 520 }])
+      for (let step = 1; step <= 4; step++) {
+        await touch('touchMove', [{ id: 1, x: 200, y: 520 - step * 50 }])
+        await wait(8)
+      }
+      await touch('touchEnd', [])
+      await wait(20)
+      const first = await metrics()
+      await wait(40)
+      const second = await metrics()
+      assert(
+        second.scrollTop > first.scrollTop + 5,
+        `C20 inertia active before navigation (${first.scrollTop} -> ${second.scrollTop})`
+      )
+      return { first: first.scrollTop, second: second.scrollTop }
+    }
+
+    const pageInertia = await setupInertia()
+    await page.evaluate(() => window.pdfPinchHarness.scrollToPage(1))
+    await frame()
+    const pageNav0 = await metrics()
+    await wait(80)
+    const pageNav80 = await metrics()
+    await wait(300)
+    const pageNav380 = await metrics()
+    assert(
+      Math.abs(pageNav0.scrollTop) <= 2 &&
+        Math.abs(pageNav80.scrollTop) <= 2 &&
+        Math.abs(pageNav380.scrollTop) <= 2,
+      `C20 page navigation stays at target (${pageNav0.scrollTop}, ${pageNav80.scrollTop}, ${pageNav380.scrollTop})`
+    )
+    near(pageNav380.pages[0].top, 0, 2, 'C20 page 1 visible at top')
+
+    const anchorInertia = await setupInertia()
+    await page.evaluate(() =>
+      window.pdfPinchHarness.scrollToAnchor({
+        pageNumber: 1,
+        verticalPercentage: 50
+      })
+    )
+    await frame()
+    const anchorNav0 = await metrics()
+    await wait(80)
+    const anchorNav80 = await metrics()
+    await wait(300)
+    const anchorNav380 = await metrics()
+    const expectedAnchorTop = -anchorNav380.pages[0].height / 2
+    near(
+      anchorNav80.pages[0].top,
+      expectedAnchorTop,
+      3,
+      'C20 anchor settles on target page midpoint'
+    )
+    near(
+      anchorNav380.pages[0].top,
+      expectedAnchorTop,
+      3,
+      'C20 anchor stays on target page midpoint'
+    )
+    near(
+      anchorNav380.scrollTop,
+      anchorNav80.scrollTop,
+      1,
+      'C20 anchor scrollTop stays stable'
+    )
+    report.cases.push({
+      case: 'C20',
+      page: {
+        inertiaBefore: pageInertia,
+        scroll0: pageNav0.scrollTop,
+        scroll80: pageNav80.scrollTop,
+        scroll380: pageNav380.scrollTop,
+        page1Top: pageNav380.pages[0].top
+      },
+      anchor: {
+        inertiaBefore: anchorInertia,
+        scroll0: anchorNav0.scrollTop,
+        scroll80: anchorNav80.scrollTop,
+        scroll380: anchorNav380.scrollTop,
+        page1Top80: anchorNav80.pages[0].top,
+        page1Top380: anchorNav380.pages[0].top,
+        expectedTop: expectedAnchorTop
+      }
+    })
+  }
+
+  // ---- C21 拖回按下点当帧与松手后回到起点 ----
+  {
+    await hardReset(3, '?viewer')
+    const startMetrics = await metrics()
+    const marker = startMetrics.anchor
+    assert(marker, 'C21 marker missing')
+    await pinchTo(marker, 80, 160)
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 1200
+      container.scrollLeft = 60
+    })
+    await frame()
+    const start = (await metrics()).scrollTop
+    const from = { x: 200, y: 480 }
+    await touch('touchStart', [{ id: 1, ...from }])
+    for (let step = 1; step <= 5; step++) {
+      await touch('touchMove', [{ id: 1, x: 200, y: from.y - step * 8 }])
+      await wait(16)
+    }
+    const up = (await metrics()).scrollTop
+    for (let step = 1; step <= 5; step++) {
+      await touch('touchMove', [{ id: 1, x: 200, y: from.y - 40 + step * 8 }])
+      await wait(16)
+    }
+    const backImmediate = (await metrics()).scrollTop
+    await wait(140)
+    const backHold = (await metrics()).scrollTop
+    await touch('touchEnd', [])
+    await wait(80)
+    const afterRelease = await metrics()
+    near(up, start + 40, 2, 'C21 drag up moves page')
+    near(backImmediate, start, 1, 'C21 drag back restores start same frame')
+    near(backHold, start, 1, 'C21 held at start keeps position')
+    near(afterRelease.scrollTop, start, 1, 'C21 release keeps start position')
+    assert.equal(afterRelease.transform, '', 'C21 release clears transform')
+    report.cases.push({
+      case: 'C21',
+      start,
+      up,
+      backImmediate,
+      backHold,
+      afterRelease: afterRelease.scrollTop
+    })
+  }
+
+  // ---- C22 斜向甩动：越界轴回弹时另一轴继续惯性 ----
+  {
+    await hardReset(3, '?viewer')
+    const startMetrics = await metrics()
+    const marker = startMetrics.anchor
+    assert(marker, 'C22 marker missing')
+    await pinchTo(marker, 80, 160)
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 1200
+      container.scrollLeft = 0
+    })
+    await frame()
+    const from = { x: 80, y: 480 }
+    await touch('touchStart', [{ id: 1, ...from }])
+    for (let step = 1; step <= 6; step++) {
+      const ratio = step / 6
+      await touch('touchMove', [
+        { id: 1, x: from.x + 120 * ratio, y: from.y - 160 * ratio }
+      ])
+      await wait(12)
+    }
+    const release = await metrics()
+    await touch('touchEnd', [])
+    await wait(60)
+    const mid = await metrics()
+    await wait(280)
+    const end = await metrics()
+    await wait(800)
+    const settled = await metrics()
+    await wait(100)
+    const settledAfter = await metrics()
+    const parseX = (transform) => {
+      const match = /translate3d\((-?[\d.]+)px/.exec(transform)
+      return match ? Number(match[1]) : 0
+    }
+    const releaseX = parseX(release.transform)
+    const midX = parseX(mid.transform)
+    assert(releaseX > 5, `C22 left-edge overscroll exists (${releaseX})`)
+    assert(mid.transform !== '', 'C22 rebound still animating at 60ms')
+    assert(midX > 1, `C22 rebound offset visible at 60ms (${midX})`)
+    assert(midX < releaseX, `C22 rebound decays (${releaseX} -> ${midX})`)
+    assert(
+      mid.scrollTop > release.scrollTop + 10,
+      `C22 vertical inertia continues during rebound (${release.scrollTop} -> ${mid.scrollTop})`
+    )
+    assert.equal(end.transform, '', 'C22 rebound clears by 340ms')
+    assert.equal(end.scrollLeft, 0, 'C22 left boundary stays at 0')
+    near(settledAfter.scrollTop, settled.scrollTop, 1, 'C22 both axes settle')
+    report.cases.push({
+      case: 'C22',
+      release: {
+        top: release.scrollTop,
+        left: release.scrollLeft,
+        transform: release.transform,
+        x: releaseX
+      },
+      mid60: {
+        top: mid.scrollTop,
+        left: mid.scrollLeft,
+        transform: mid.transform,
+        x: midX
+      },
+      end: { top: end.scrollTop, transform: end.transform },
+      settledTop: settled.scrollTop,
+      settledAfterTop: settledAfter.scrollTop
+    })
+  }
+
+  // ---- C23 回弹与纵向惯性中轻点正文 ----
+  {
+    await hardReset(3, '?viewer')
+    const startMetrics = await metrics()
+    const marker = startMetrics.anchor
+    assert(marker, 'C23 marker missing')
+    await pinchTo(marker, 80, 160)
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 1200
+      container.scrollLeft = 0
+    })
+    await frame()
+    const from = { x: 80, y: 480 }
+    await touch('touchStart', [{ id: 1, ...from }])
+    for (let step = 1; step <= 6; step++) {
+      const ratio = step / 6
+      await touch('touchMove', [
+        { id: 1, x: from.x + 120 * ratio, y: from.y - 160 * ratio }
+      ])
+      await wait(12)
+    }
+    await touch('touchEnd', [])
+    await wait(40)
+    const m1 = await metrics()
+    await wait(30)
+    const m2 = await metrics()
+    const parseX = (transform) => {
+      const match = /translate3d\((-?[\d.]+)px/.exec(transform)
+      return match ? Number(match[1]) : 0
+    }
+    assert(
+      m2.transform !== '' && parseX(m2.transform) > 1,
+      `C23 horizontal rebound active before tap (${m2.transform})`
+    )
+    assert(
+      m2.scrollTop > m1.scrollTop + 1,
+      `C23 vertical inertia running before tap (${m1.scrollTop} -> ${m2.scrollTop})`
+    )
+    const point = await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const bounds = container.getBoundingClientRect()
+      let fallback = null
+      for (const span of document.querySelectorAll(
+        '.pdfViewer .page .textLayer span'
+      )) {
+        const text = span.textContent?.trim()
+        const box = span.getBoundingClientRect()
+        if (!text || box.width < 2 || box.height < 2) continue
+        const left = Math.max(box.left, bounds.left)
+        const right = Math.min(box.right, bounds.right)
+        const top = Math.max(box.top, bounds.top)
+        const bottom = Math.min(box.bottom, bounds.bottom)
+        if (right - left < 8 || bottom - top < 2) continue
+        const candidate = {
+          x: (left + right) / 2,
+          y: (top + bottom) / 2,
+          text
+        }
+        if (top >= bounds.top + 20 && bottom <= bounds.bottom - 20)
+          return candidate
+        fallback ??= candidate
+      }
+      return fallback
+    })
+    assert(point, 'C23 visible text point missing')
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      window.__c23TapTop = null
+      document.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (event.pointerType === 'touch' && window.__c23TapTop === null)
+            window.__c23TapTop = container.scrollTop
+        },
+        { capture: true, once: true }
+      )
+    })
+    await touch('touchStart', [{ id: 1, ...point }])
+    await frame()
+    const held0 = await metrics()
+    await wait(140)
+    const held1 = await metrics()
+    await touch('touchEnd', [])
+    await frame()
+    const released = await metrics()
+    await wait(350)
+    const settled = await metrics()
+    await wait(400)
+    const stable = await metrics()
+    const tapTop = await page.evaluate(() => window.__c23TapTop)
+    assert(tapTop !== null, 'C23 pointerdown not observed')
+    near(held0.scrollTop, tapTop, 1, 'C23 press stops vertical inertia')
+    near(held1.scrollTop, tapTop, 1, 'C23 hold keeps vertical position')
+    near(released.scrollTop, tapTop, 1, 'C23 release keeps vertical position')
+    near(settled.scrollTop, tapTop, 1, 'C23 settled vertical position')
+    near(stable.scrollTop, tapTop, 1, 'C23 stable vertical position')
+    assert.equal(
+      settled.transform,
+      '',
+      `C23 rebound clears after tap (${settled.transform})`
+    )
+    assert.equal(stable.transform, '', 'C23 rebound stays cleared')
+    assert.equal(settled.scrollLeft, 0, 'C23 horizontal offset returns to 0')
+    assert.equal(stable.scrollLeft, 0, 'C23 horizontal offset stays 0')
+    report.cases.push({
+      case: 'C23',
+      beforeTap: {
+        m1: {
+          top: m1.scrollTop,
+          transform: m1.transform,
+          x: parseX(m1.transform)
+        },
+        m2: {
+          top: m2.scrollTop,
+          transform: m2.transform,
+          x: parseX(m2.transform)
+        },
+        target: { x: point.x, y: point.y, text: point.text }
+      },
+      held: {
+        tapTop,
+        top0: held0.scrollTop,
+        top1: held1.scrollTop,
+        transform0: held0.transform,
+        transform1: held1.transform
+      },
+      afterRelease: {
+        top: released.scrollTop,
+        transform: released.transform
+      },
+      settled: {
+        top: settled.scrollTop,
+        transform: settled.transform,
+        scrollLeft: settled.scrollLeft
+      },
+      stable: {
+        top: stable.scrollTop,
+        transform: stable.transform,
+        scrollLeft: stable.scrollLeft
+      }
+    })
+  }
+
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)
   console.log(JSON.stringify(report, null, 2))
-  console.log('PASS C1–C15 pdf pinch zoom (Chromium CDP touch)')
+  console.log('PASS C1–C23 pdf pinch zoom (Chromium CDP touch)')
 } finally {
   await browser?.close()
   await server.close()

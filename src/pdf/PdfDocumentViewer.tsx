@@ -704,6 +704,7 @@ export const PdfDocumentViewer = forwardRef<
     }
   }
   const alignTop = (top: number, pageNumber: number, targetLeft?: number) => {
+    pinchZoomRef.current?.cancelInertia()
     const container = containerRef.current
     const viewport = viewportRect()
     const viewer = viewerRef.current
@@ -2064,6 +2065,7 @@ export const PdfDocumentViewer = forwardRef<
     options: AnchorNavigationOptions,
     originalDocument: typeof documentRef.current
   ): Promise<void> => {
+    pinchZoomRef.current?.cancelInertia()
     pendingAnchor.current?.fail(
       new DOMException('PDF navigation superseded', 'AbortError')
     )
@@ -2167,6 +2169,7 @@ export const PdfDocumentViewer = forwardRef<
     stored: ReaderBookmark,
     options: AnchorNavigationOptions
   ): Promise<void> => {
+    pinchZoomRef.current?.cancelInertia()
     cancelLayoutRestore()
     cancelRestoreWait()
     const generation = navigationGeneration.current

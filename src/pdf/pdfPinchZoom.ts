@@ -8,12 +8,17 @@
  */
 
 import {
+  PDF_PINCH_FLING_WINDOW_MS,
   PDF_PINCH_OVERSCROLL_LIMIT,
   PDF_PINCH_REBOUND_MS,
   clamp,
   clampToSafeViewport,
   dampedOverscroll,
+  flingDistance,
+  flingStopped,
+  flingVelocityAfter,
   isAtBaseline,
+  panReleaseVelocity,
   pinchScaleBounds,
   pinchTargetScale,
   reboundOffset
@@ -95,7 +100,21 @@ type PanState = {
   id: number
   start: Point
   startScroll: Point
+  /** 已达到拖动阈值：抑制点击并按松手速度续滚。 */
   moved: boolean
+  /** 已跟随过一次触点位移。 */
+  followed: boolean
+  samples: { x: number; y: number; at: number }[]
+}
+
+type InertiaState = {
+  frame: number
+  position: Point
+  velocity: Point
+  /** 松手时已越界轴的阻尼位移，随惯性一起按 250ms 回弹。 */
+  rebound: Point
+  lastTime: number
+  startedAt: number
 }
 
 const TOUCH_ACTION_BASE = 'pan-x pan-y'
@@ -126,6 +145,29 @@ const toPoint = (touch: Touch): Point => ({
   x: touch.clientX,
   y: touch.clientY
 })
+const toPointerPoint = (event: PointerEvent): Point => ({
+  x: event.clientX,
+  y: event.clientY
+})
+
+/** 推进单轴惯性位移并夹取边界，越界轴速度归零。 */
+function advanceFlingAxis(
+  position: number,
+  velocity: number,
+  limit: number,
+  elapsedMs: number
+) {
+  let nextPosition = position + flingDistance(velocity, elapsedMs)
+  let nextVelocity = flingVelocityAfter(velocity, elapsedMs)
+  if (nextPosition <= 0) {
+    nextPosition = 0
+    if (nextVelocity < 0) nextVelocity = 0
+  } else if (nextPosition >= limit) {
+    nextPosition = limit
+    if (nextVelocity > 0) nextVelocity = 0
+  }
+  return { position: nextPosition, velocity: nextVelocity }
+}
 
 const wheelDeltaPixels = (event: WheelEvent, pageHeight: number) => {
   const mode = event.deltaMode
@@ -149,6 +191,7 @@ function touchById(
 export type PdfPinchZoomController = {
   readonly isActive: () => boolean
   readonly syncTouchAction: () => void
+  readonly cancelInertia: () => void
   readonly cancel: () => void
   readonly reset: () => void
   readonly dispose: () => void
@@ -164,6 +207,7 @@ export function createPdfPinchZoom(
 
   let zoom: ZoomState | null = null
   let pan: PanState | null = null
+  let inertia: InertiaState | null = null
   // 本容器接管过的触点；全部抬起前不再开启新会话。
   const ownedIds = new Set<number>()
   let consumed = false
@@ -243,7 +287,7 @@ export function createPdfPinchZoom(
   }
 
   const endGestureIfIdle = () => {
-    if (zoom || pan || reboundFrame) return
+    if (zoom || pan || inertia || reboundFrame) return
     setActive(false)
   }
 
@@ -290,6 +334,118 @@ export function createPdfPinchZoom(
     if (Math.abs(container.scrollTop - nextTop) > 0.01)
       container.scrollTop = nextTop
     applyOverscroll(left - nextLeft, top - nextTop)
+  }
+
+  const stopInertia = () => {
+    if (inertia) cancelAnimationFrame(inertia.frame)
+    inertia = null
+  }
+
+  /** 显式页码/锚点定位前结束惯性、回弹与残余阻尼位移。 */
+  const cancelInertia = () => {
+    if (zoom || pan) return
+    const hadOverscroll = overscroll.x !== 0 || overscroll.y !== 0
+    if (!inertia && !reboundFrame && !hadOverscroll) {
+      endGestureIfIdle()
+      return
+    }
+    stopInertia()
+    stopRebound()
+    clearOverscroll()
+    endGestureIfIdle()
+  }
+
+  /** 单指平移松手后的惯性滚动：可滚动轴续滚，已越界轴同步回弹。 */
+  const startFling = (state: PanState) => {
+    const now = performance.now()
+    const raw = panReleaseVelocity(state.samples, now)
+    if (reducedMotion() || flingStopped(raw)) {
+      settleOverscroll()
+      return
+    }
+    const bounds = maxScroll()
+    const position = { x: container.scrollLeft, y: container.scrollTop }
+    const velocity = { ...raw }
+    if (position.x <= 0 && velocity.x < 0) velocity.x = 0
+    if (position.x >= bounds.left && velocity.x > 0) velocity.x = 0
+    if (position.y <= 0 && velocity.y < 0) velocity.y = 0
+    if (position.y >= bounds.top && velocity.y > 0) velocity.y = 0
+    if (flingStopped(velocity)) {
+      settleOverscroll()
+      return
+    }
+    const rebound = reducedMotion() ? { x: 0, y: 0 } : { ...overscroll }
+    if (velocity.x !== 0) rebound.x = 0
+    if (velocity.y !== 0) rebound.y = 0
+    stopInertia()
+    stopRebound()
+    setActive(true)
+    inertia = {
+      frame: 0,
+      position,
+      velocity,
+      rebound,
+      lastTime: now,
+      startedAt: now
+    }
+    const step = (time: number) => {
+      const current = inertia
+      if (!current) return
+      const elapsed = Math.min(32, Math.max(0, time - current.lastTime))
+      current.lastTime = time
+      const limits = maxScroll()
+      const axisX = advanceFlingAxis(
+        current.position.x,
+        current.velocity.x,
+        limits.left,
+        elapsed
+      )
+      const axisY = advanceFlingAxis(
+        current.position.y,
+        current.velocity.y,
+        limits.top,
+        elapsed
+      )
+      const next = { x: axisX.position, y: axisY.position }
+      const nextVelocity = flingStopped({
+        x: axisX.velocity,
+        y: axisY.velocity
+      })
+        ? { x: 0, y: 0 }
+        : { x: axisX.velocity, y: axisY.velocity }
+      current.position = next
+      current.velocity = nextVelocity
+      // 直接写滚动，不用 scrollTo：避免清掉另一轴仍在进行的阻尼回弹。
+      if (Math.abs(container.scrollLeft - next.x) > 0.01)
+        container.scrollLeft = next.x
+      if (Math.abs(container.scrollTop - next.y) > 0.01)
+        container.scrollTop = next.y
+      const reboundElapsed = time - current.startedAt
+      const offsetX = reboundOffset(
+        current.rebound.x,
+        reboundElapsed,
+        PDF_PINCH_REBOUND_MS
+      )
+      const offsetY = reboundOffset(
+        current.rebound.y,
+        reboundElapsed,
+        PDF_PINCH_REBOUND_MS
+      )
+      setTransform(offsetX, offsetY)
+      const reboundActive =
+        reboundElapsed < PDF_PINCH_REBOUND_MS &&
+        (Math.abs(offsetX) >= 1 / 64 || Math.abs(offsetY) >= 1 / 64)
+      const velocityDone =
+        flingStopped(nextVelocity) || time - current.startedAt > 2000
+      if (velocityDone && !reboundActive) {
+        inertia = null
+        setTransform(0, 0)
+        endGestureIfIdle()
+        return
+      }
+      current.frame = requestAnimationFrame(step)
+    }
+    inertia.frame = requestAnimationFrame(step)
   }
 
   const syncTouchAction = () => {
@@ -445,6 +601,7 @@ export function createPdfPinchZoom(
   }
 
   const cancelPan = (restore: boolean) => {
+    stopInertia()
     const state = pan
     pan = null
     if (restore && state) {
@@ -501,6 +658,7 @@ export function createPdfPinchZoom(
     if (!anchor) return false
     // 已确定接管，取消其它输入：矩形/绘图草稿、手柄与宿主拖拽。
     cancelBodyInputs()
+    stopInertia()
     stopRebound()
     pan = null
     const baseScale = baseline()
@@ -520,24 +678,30 @@ export function createPdfPinchZoom(
     return true
   }
 
-  const beginPan = (touch: Touch, target: EventTarget | null) => {
+  const beginPan = (event: PointerEvent) => {
     const pdfViewer = viewer()
     if (!pdfViewer || !enabled() || !panEnabled()) return
     if (pdfViewer.currentScale <= baseline() * 1.001) return
     if (hasBlockingPdfInputClaim(readerRoot())) return
-    const element = target instanceof Element ? target : null
+    const element = event.target instanceof Element ? event.target : null
     if (
       element?.closest(
         'a, button, input, textarea, [contenteditable], .annotationLayer, [data-pdf-handle-hit-target]'
       )
     )
       return
+    stopInertia()
+    const point = toPointerPoint(event)
     pan = {
-      id: touch.identifier,
-      start: toPoint(touch),
+      id: event.pointerId,
+      start: point,
       startScroll: { x: container.scrollLeft, y: container.scrollTop },
-      moved: false
+      moved: false,
+      followed: false,
+      samples: [{ ...point, at: performance.now() }]
     }
+    // 惯性被打断时残余越界回弹转为独立回弹；轻点松手后仍会收尾归零。
+    if (overscroll.x || overscroll.y) settleOverscroll()
   }
 
   const prevent = (event: Event) => {
@@ -728,6 +892,9 @@ export function createPdfPinchZoom(
   }
 
   const onTouchStart = (event: TouchEvent) => {
+    const hadInertia = inertia !== null
+    stopInertia()
+    if (hadInertia && !pan && !zoom) settleOverscroll()
     // A replaced page can take its terminal event off-DOM. Reconcile with
     // live contacts before adding the new ones, including recycled IDs.
     const started = Array.from(event.changedTouches)
@@ -740,18 +907,19 @@ export function createPdfPinchZoom(
     if (targets.length && zoom && zoom.input.type !== 'touch') finishZoom(true)
     if (consumed) {
       if (targets.length) prevent(event)
+      endGestureIfIdle()
       return
     }
     if (zoom) {
       if (targets.length >= 2) prevent(event)
+      endGestureIfIdle()
       return
     }
     if (targets.length >= 2) {
       beginTouchZoom(event, targets[0]!, targets[1]!)
       return
     }
-    const touch = targets[0]
-    if (touch && !pan && ownedIds.size === 1) beginPan(touch, event.target)
+    endGestureIfIdle()
   }
 
   const onTouchMove = (event: TouchEvent) => {
@@ -774,18 +942,9 @@ export function createPdfPinchZoom(
       return
     }
     if (pan) {
-      const touch = touchById(containerTouches(event), pan.id)
-      if (!touch) return
-      // 自研平移接管后不能再让浏览器原生滚动叠加位移。
+      // 平移由 pointermove 驱动（避免 touchmove 起步被浏览器 slop 吞掉），
+      // touchmove 这里只负责阻止浏览器原生滚动叠加位移。
       prevent(event)
-      const point = toPoint(touch)
-      const dx = point.x - pan.start.x
-      const dy = point.y - pan.start.y
-      if (!pan.moved && Math.hypot(dx, dy) < PAN_THRESHOLD) return
-      pan.moved = true
-      setActive(true)
-      clickSuppressUntil = performance.now() + CLICK_SUPPRESS_MS
-      scrollTo(pan.startScroll.x - dx, pan.startScroll.y - dy)
     }
   }
 
@@ -802,19 +961,71 @@ export function createPdfPinchZoom(
       consumed = ownedIds.size > 0
       return
     }
-    if (pan) {
-      if (!touchById(containerTouches(event), pan.id)) {
-        const moved = pan.moved
-        pan = null
-        if (moved) settleOverscroll()
-        consumed = ownedIds.size > 0
-      }
-    }
     if (ownedIds.size === 0) consumed = false
+  }
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') return
+    if (zoom || consumed || pan || ownedIds.size > 0) return
+    beginPan(event)
+  }
+
+  const onPointerMove = (event: PointerEvent) => {
+    const state = pan
+    if (!state || event.pointerId !== state.id) return
+    const point = toPointerPoint(event)
+    const now = performance.now()
+    state.samples.push({ ...point, at: now })
+    state.samples = state.samples.filter(
+      (sample) => sample.at >= now - PDF_PINCH_FLING_WINDOW_MS
+    )
+    const dx = point.x - state.start.x
+    const dy = point.y - state.start.y
+    if (!dx && !dy) {
+      // 拖回按下点：已经开始跟随的平移仍需把起点坐标写回当帧。
+      if (state.followed) scrollTo(state.startScroll.x, state.startScroll.y)
+      return
+    }
+    if (reboundFrame) stopRebound()
+    if (!state.followed) {
+      state.followed = true
+      setActive(true)
+    }
+    scrollTo(state.startScroll.x - dx, state.startScroll.y - dy)
+    if (!state.moved && Math.hypot(dx, dy) >= PAN_THRESHOLD) {
+      state.moved = true
+    }
+    if (state.moved) clickSuppressUntil = now + CLICK_SUPPRESS_MS
+  }
+
+  const onPointerEnd = (event: PointerEvent) => {
+    const state = pan
+    if (!state || event.pointerId !== state.id) return
+    pan = null
+    if (state.moved) {
+      startFling(state)
+      return
+    }
+    // 未达拖动阈值：按点击处理，恢复起步时的滚动位置。
+    if (state.followed) {
+      const limits = maxScroll()
+      container.scrollLeft = clamp(state.startScroll.x, 0, limits.left)
+      container.scrollTop = clamp(state.startScroll.y, 0, limits.top)
+      settleOverscroll()
+      return
+    }
+    // 轻点取消惯性：残余回弹若已转入独立帧则让其收尾，否则开始收尾。
+    if (reboundFrame) endGestureIfIdle()
+    else settleOverscroll()
+  }
+
+  const onPointerCancel = (event: PointerEvent) => {
+    if (pan && event.pointerId === pan.id) cancelPan(true)
   }
 
   const onTouchCancel = (event: TouchEvent) => {
     releaseChangedTouches(event)
+    stopInertia()
     if (zoom?.input.type === 'touch') finishZoom(true)
     else if (pan) cancelPan(true)
     else if (!zoom) settleOverscroll()
@@ -837,6 +1048,10 @@ export function createPdfPinchZoom(
   container.addEventListener('touchmove', onTouchMove, { passive: false })
   container.addEventListener('touchend', onTouchEnd)
   container.addEventListener('touchcancel', onTouchCancel)
+  container.addEventListener('pointerdown', onPointerDown)
+  container.addEventListener('pointermove', onPointerMove)
+  container.addEventListener('pointerup', onPointerEnd)
+  container.addEventListener('pointercancel', onPointerCancel)
   container.addEventListener('wheel', onWheel, { passive: false })
   container.addEventListener('gesturestart', onGestureStart, { passive: false })
   container.addEventListener('gesturechange', onGestureChange, {
@@ -851,9 +1066,11 @@ export function createPdfPinchZoom(
   return {
     isActive: () => active,
     syncTouchAction,
+    cancelInertia,
     cancel: () => {
       if (zoom) finishZoom(true)
       else if (pan) cancelPan(true)
+      stopInertia()
       trackpadTail = null
       stopRebound()
       clearOverscroll()
@@ -862,6 +1079,7 @@ export function createPdfPinchZoom(
     },
     reset: () => {
       // 文档/模式/栏切换：旧手势不再更新界面，显式恢复触摸策略。
+      stopInertia()
       cancelZoomFrame()
       clearWheelTimer()
       trackpadTail = null
@@ -876,10 +1094,15 @@ export function createPdfPinchZoom(
       container.style.touchAction = TOUCH_ACTION_BASE
     },
     dispose: () => {
+      stopInertia()
       container.removeEventListener('touchstart', onTouchStart)
       container.removeEventListener('touchmove', onTouchMove)
       container.removeEventListener('touchend', onTouchEnd)
       container.removeEventListener('touchcancel', onTouchCancel)
+      container.removeEventListener('pointerdown', onPointerDown)
+      container.removeEventListener('pointermove', onPointerMove)
+      container.removeEventListener('pointerup', onPointerEnd)
+      container.removeEventListener('pointercancel', onPointerCancel)
       container.removeEventListener('wheel', onWheel)
       container.removeEventListener('gesturestart', onGestureStart)
       container.removeEventListener('gesturechange', onGestureChange)
