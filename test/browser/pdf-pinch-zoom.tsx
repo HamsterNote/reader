@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { Reader } from '../../src/index'
 import {
   PdfDocumentViewer,
-  type PdfDocumentViewerProps
+  type PdfDocumentViewerProps,
+  type PdfDocumentViewerRef
 } from '../../src/pdf/PdfDocumentViewer'
 import { claimPdfInput } from '../../src/pdf/pdfInputClaims'
 import type { ReaderData, ReaderPageTool } from '../../src/index'
@@ -254,6 +255,7 @@ const counters = {
 function Harness() {
   renderGeneration += 1
   const query = new URLSearchParams(location.search)
+  const viewerRef = useRef<PdfDocumentViewerRef>(null)
   const persistence = query.has('persistence')
   const singleWidth = persistence ? Number(query.get('width') ?? 640) : 380
   const readSaved = (name: DocName): ReaderData =>
@@ -305,6 +307,12 @@ function Harness() {
   control.echoScale = () => {
     if (scaleRef.current !== null) setScale(scaleRef.current)
   }
+  control.scrollToPage = (pageNumber) => {
+    viewerRef.current?.scrollToPage(pageNumber)
+  }
+  control.scrollToAnchor = (anchor) =>
+    viewerRef.current?.scrollToAnchor(anchor) ??
+    Promise.reject(new Error('viewer handle missing'))
   const ensureHost = (): HTMLDivElement | null => {
     const roots = document.querySelectorAll<HTMLElement>('.hamster-reader')
     const root = roots[0]
@@ -368,6 +376,7 @@ function Harness() {
         style={{ position: 'relative', width: 380, height: 640 }}
       >
         <PdfDocumentViewer
+          ref={viewerRef}
           {...(new URLSearchParams(location.search).has('annotations')
             ? annotationSample
             : {})}
@@ -504,6 +513,11 @@ declare global {
       echoScale: () => void
       scaleEchoes: () => number[]
       generation: () => number
+      scrollToPage: (pageNumber: number) => void
+      scrollToAnchor: (anchor: {
+        pageNumber: number
+        verticalPercentage: number
+      }) => Promise<void>
     }
   }
 }
@@ -524,6 +538,11 @@ const control: {
   resetCounters: () => void
   setScale: (value: number | null, explicit?: boolean) => void
   echoScale: () => void
+  scrollToPage: (pageNumber: number) => void
+  scrollToAnchor: (anchor: {
+    pageNumber: number
+    verticalPercentage: number
+  }) => Promise<void>
 } = {
   setDoc: () => undefined,
   setLayoutProgress: () => undefined,
@@ -539,7 +558,9 @@ const control: {
   clearSamples: () => undefined,
   resetCounters: () => undefined,
   setScale: () => undefined,
-  echoScale: () => undefined
+  echoScale: () => undefined,
+  scrollToPage: () => undefined,
+  scrollToAnchor: () => Promise.resolve()
 }
 
 createRoot(document.getElementById('root')!).render(<Harness />)
@@ -568,5 +589,7 @@ window.pdfPinchHarness = {
   setScale: (value, explicit) => control.setScale(value, explicit),
   echoScale: () => control.echoScale(),
   scaleEchoes: () => [...echoLog],
-  generation: () => renderGeneration
+  generation: () => renderGeneration,
+  scrollToPage: (pageNumber) => control.scrollToPage(pageNumber),
+  scrollToAnchor: (anchor) => control.scrollToAnchor(anchor)
 }

@@ -111,6 +111,8 @@ type InertiaState = {
   frame: number
   position: Point
   velocity: Point
+  /** 松手时已越界轴的阻尼位移，随惯性一起按 250ms 回弹。 */
+  rebound: Point
   lastTime: number
   startedAt: number
 }
@@ -148,6 +150,25 @@ const toPointerPoint = (event: PointerEvent): Point => ({
   y: event.clientY
 })
 
+/** 推进单轴惯性位移并夹取边界，越界轴速度归零。 */
+function advanceFlingAxis(
+  position: number,
+  velocity: number,
+  limit: number,
+  elapsedMs: number
+) {
+  let nextPosition = position + flingDistance(velocity, elapsedMs)
+  let nextVelocity = flingVelocityAfter(velocity, elapsedMs)
+  if (nextPosition <= 0) {
+    nextPosition = 0
+    if (nextVelocity < 0) nextVelocity = 0
+  } else if (nextPosition >= limit) {
+    nextPosition = limit
+    if (nextVelocity > 0) nextVelocity = 0
+  }
+  return { position: nextPosition, velocity: nextVelocity }
+}
+
 const wheelDeltaPixels = (event: WheelEvent, pageHeight: number) => {
   const mode = event.deltaMode
   if (mode === WheelEvent.DOM_DELTA_LINE)
@@ -170,6 +191,7 @@ function touchById(
 export type PdfPinchZoomController = {
   readonly isActive: () => boolean
   readonly syncTouchAction: () => void
+  readonly cancelInertia: () => void
   readonly cancel: () => void
   readonly reset: () => void
   readonly dispose: () => void
@@ -319,7 +341,21 @@ export function createPdfPinchZoom(
     inertia = null
   }
 
-  /** 单指平移松手后的惯性滚动，复用自研滚动与边界夹取。 */
+  /** 显式页码/锚点定位前结束惯性、回弹与残余阻尼位移。 */
+  const cancelInertia = () => {
+    if (zoom || pan) return
+    const hadOverscroll = overscroll.x !== 0 || overscroll.y !== 0
+    if (!inertia && !reboundFrame && !hadOverscroll) {
+      endGestureIfIdle()
+      return
+    }
+    stopInertia()
+    stopRebound()
+    clearOverscroll()
+    endGestureIfIdle()
+  }
+
+  /** 单指平移松手后的惯性滚动：可滚动轴续滚，已越界轴同步回弹。 */
   const startFling = (state: PanState) => {
     const now = performance.now()
     const raw = panReleaseVelocity(state.samples, now)
@@ -338,12 +374,16 @@ export function createPdfPinchZoom(
       settleOverscroll()
       return
     }
+    const rebound = reducedMotion() ? { x: 0, y: 0 } : { ...overscroll }
+    if (velocity.x !== 0) rebound.x = 0
+    if (velocity.y !== 0) rebound.y = 0
     stopInertia()
     setActive(true)
     inertia = {
       frame: 0,
       position,
       velocity,
+      rebound,
       lastTime: now,
       startedAt: now
     }
@@ -352,35 +392,54 @@ export function createPdfPinchZoom(
       if (!current) return
       const elapsed = Math.min(32, Math.max(0, time - current.lastTime))
       current.lastTime = time
-      const next = {
-        x: current.position.x + flingDistance(current.velocity.x, elapsed),
-        y: current.position.y + flingDistance(current.velocity.y, elapsed)
-      }
-      const nextVelocity = {
-        x: flingVelocityAfter(current.velocity.x, elapsed),
-        y: flingVelocityAfter(current.velocity.y, elapsed)
-      }
       const limits = maxScroll()
-      if (next.x <= 0) {
-        next.x = 0
-        if (nextVelocity.x < 0) nextVelocity.x = 0
-      } else if (next.x >= limits.left) {
-        next.x = limits.left
-        if (nextVelocity.x > 0) nextVelocity.x = 0
-      }
-      if (next.y <= 0) {
-        next.y = 0
-        if (nextVelocity.y < 0) nextVelocity.y = 0
-      } else if (next.y >= limits.top) {
-        next.y = limits.top
-        if (nextVelocity.y > 0) nextVelocity.y = 0
-      }
+      const axisX = advanceFlingAxis(
+        current.position.x,
+        current.velocity.x,
+        limits.left,
+        elapsed
+      )
+      const axisY = advanceFlingAxis(
+        current.position.y,
+        current.velocity.y,
+        limits.top,
+        elapsed
+      )
+      const next = { x: axisX.position, y: axisY.position }
+      const nextVelocity = flingStopped({
+        x: axisX.velocity,
+        y: axisY.velocity
+      })
+        ? { x: 0, y: 0 }
+        : { x: axisX.velocity, y: axisY.velocity }
       current.position = next
       current.velocity = nextVelocity
-      scrollTo(next.x, next.y)
-      if (flingStopped(nextVelocity) || time - current.startedAt > 2000) {
+      // 直接写滚动，不用 scrollTo：避免清掉另一轴仍在进行的阻尼回弹。
+      if (Math.abs(container.scrollLeft - next.x) > 0.01)
+        container.scrollLeft = next.x
+      if (Math.abs(container.scrollTop - next.y) > 0.01)
+        container.scrollTop = next.y
+      const reboundElapsed = time - current.startedAt
+      const offsetX = reboundOffset(
+        current.rebound.x,
+        reboundElapsed,
+        PDF_PINCH_REBOUND_MS
+      )
+      const offsetY = reboundOffset(
+        current.rebound.y,
+        reboundElapsed,
+        PDF_PINCH_REBOUND_MS
+      )
+      setTransform(offsetX, offsetY)
+      const reboundActive =
+        reboundElapsed < PDF_PINCH_REBOUND_MS &&
+        (Math.abs(offsetX) >= 1 / 64 || Math.abs(offsetY) >= 1 / 64)
+      const velocityDone =
+        flingStopped(nextVelocity) || time - current.startedAt > 2000
+      if (velocityDone && !reboundActive) {
         inertia = null
-        settleOverscroll()
+        setTransform(0, 0)
+        endGestureIfIdle()
         return
       }
       current.frame = requestAnimationFrame(step)
@@ -917,7 +976,11 @@ export function createPdfPinchZoom(
     )
     const dx = point.x - state.start.x
     const dy = point.y - state.start.y
-    if (!dx && !dy) return
+    if (!dx && !dy) {
+      // 拖回按下点：已经开始跟随的平移仍需把起点坐标写回当帧。
+      if (state.followed) scrollTo(state.startScroll.x, state.startScroll.y)
+      return
+    }
     if (!state.followed) {
       state.followed = true
       setActive(true)
@@ -994,6 +1057,7 @@ export function createPdfPinchZoom(
   return {
     isActive: () => active,
     syncTouchAction,
+    cancelInertia,
     cancel: () => {
       if (zoom) finishZoom(true)
       else if (pan) cancelPan(true)
