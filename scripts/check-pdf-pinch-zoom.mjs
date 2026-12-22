@@ -2129,9 +2129,159 @@ try {
     })
   }
 
+  // ---- C23 回弹与纵向惯性中轻点正文 ----
+  {
+    await hardReset(3, '?viewer')
+    const startMetrics = await metrics()
+    const marker = startMetrics.anchor
+    assert(marker, 'C23 marker missing')
+    await pinchTo(marker, 80, 160)
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      container.scrollTop = 1200
+      container.scrollLeft = 0
+    })
+    await frame()
+    const from = { x: 80, y: 480 }
+    await touch('touchStart', [{ id: 1, ...from }])
+    for (let step = 1; step <= 6; step++) {
+      const ratio = step / 6
+      await touch('touchMove', [
+        { id: 1, x: from.x + 120 * ratio, y: from.y - 160 * ratio }
+      ])
+      await wait(12)
+    }
+    await touch('touchEnd', [])
+    await wait(40)
+    const m1 = await metrics()
+    await wait(30)
+    const m2 = await metrics()
+    const parseX = (transform) => {
+      const match = /translate3d\((-?[\d.]+)px/.exec(transform)
+      return match ? Number(match[1]) : 0
+    }
+    assert(
+      m2.transform !== '' && parseX(m2.transform) > 1,
+      `C23 horizontal rebound active before tap (${m2.transform})`
+    )
+    assert(
+      m2.scrollTop > m1.scrollTop + 1,
+      `C23 vertical inertia running before tap (${m1.scrollTop} -> ${m2.scrollTop})`
+    )
+    const point = await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      const bounds = container.getBoundingClientRect()
+      let fallback = null
+      for (const span of document.querySelectorAll(
+        '.pdfViewer .page .textLayer span'
+      )) {
+        const text = span.textContent?.trim()
+        const box = span.getBoundingClientRect()
+        if (!text || box.width < 2 || box.height < 2) continue
+        const left = Math.max(box.left, bounds.left)
+        const right = Math.min(box.right, bounds.right)
+        const top = Math.max(box.top, bounds.top)
+        const bottom = Math.min(box.bottom, bounds.bottom)
+        if (right - left < 8 || bottom - top < 2) continue
+        const candidate = {
+          x: (left + right) / 2,
+          y: (top + bottom) / 2,
+          text
+        }
+        if (top >= bounds.top + 20 && bottom <= bounds.bottom - 20)
+          return candidate
+        fallback ??= candidate
+      }
+      return fallback
+    })
+    assert(point, 'C23 visible text point missing')
+    await page.evaluate(() => {
+      const container = document.querySelector(
+        '.hamster-reader__pdf-viewer-container'
+      )
+      window.__c23TapTop = null
+      document.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (event.pointerType === 'touch' && window.__c23TapTop === null)
+            window.__c23TapTop = container.scrollTop
+        },
+        { capture: true, once: true }
+      )
+    })
+    await touch('touchStart', [{ id: 1, ...point }])
+    await frame()
+    const held0 = await metrics()
+    await wait(140)
+    const held1 = await metrics()
+    await touch('touchEnd', [])
+    await frame()
+    const released = await metrics()
+    await wait(350)
+    const settled = await metrics()
+    await wait(400)
+    const stable = await metrics()
+    const tapTop = await page.evaluate(() => window.__c23TapTop)
+    assert(tapTop !== null, 'C23 pointerdown not observed')
+    near(held0.scrollTop, tapTop, 1, 'C23 press stops vertical inertia')
+    near(held1.scrollTop, tapTop, 1, 'C23 hold keeps vertical position')
+    near(released.scrollTop, tapTop, 1, 'C23 release keeps vertical position')
+    near(settled.scrollTop, tapTop, 1, 'C23 settled vertical position')
+    near(stable.scrollTop, tapTop, 1, 'C23 stable vertical position')
+    assert.equal(
+      settled.transform,
+      '',
+      `C23 rebound clears after tap (${settled.transform})`
+    )
+    assert.equal(stable.transform, '', 'C23 rebound stays cleared')
+    assert.equal(settled.scrollLeft, 0, 'C23 horizontal offset returns to 0')
+    assert.equal(stable.scrollLeft, 0, 'C23 horizontal offset stays 0')
+    report.cases.push({
+      case: 'C23',
+      beforeTap: {
+        m1: {
+          top: m1.scrollTop,
+          transform: m1.transform,
+          x: parseX(m1.transform)
+        },
+        m2: {
+          top: m2.scrollTop,
+          transform: m2.transform,
+          x: parseX(m2.transform)
+        },
+        target: { x: point.x, y: point.y, text: point.text }
+      },
+      held: {
+        tapTop,
+        top0: held0.scrollTop,
+        top1: held1.scrollTop,
+        transform0: held0.transform,
+        transform1: held1.transform
+      },
+      afterRelease: {
+        top: released.scrollTop,
+        transform: released.transform
+      },
+      settled: {
+        top: settled.scrollTop,
+        transform: settled.transform,
+        scrollLeft: settled.scrollLeft
+      },
+      stable: {
+        top: stable.scrollTop,
+        transform: stable.transform,
+        scrollLeft: stable.scrollLeft
+      }
+    })
+  }
+
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`)
   console.log(JSON.stringify(report, null, 2))
-  console.log('PASS C1–C22 pdf pinch zoom (Chromium CDP touch)')
+  console.log('PASS C1–C23 pdf pinch zoom (Chromium CDP touch)')
 } finally {
   await browser?.close()
   await server.close()

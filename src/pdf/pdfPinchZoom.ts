@@ -378,6 +378,7 @@ export function createPdfPinchZoom(
     if (velocity.x !== 0) rebound.x = 0
     if (velocity.y !== 0) rebound.y = 0
     stopInertia()
+    stopRebound()
     setActive(true)
     inertia = {
       frame: 0,
@@ -699,6 +700,8 @@ export function createPdfPinchZoom(
       followed: false,
       samples: [{ ...point, at: performance.now() }]
     }
+    // 惯性被打断时残余越界回弹转为独立回弹；轻点松手后仍会收尾归零。
+    if (overscroll.x || overscroll.y) settleOverscroll()
   }
 
   const prevent = (event: Event) => {
@@ -889,7 +892,9 @@ export function createPdfPinchZoom(
   }
 
   const onTouchStart = (event: TouchEvent) => {
+    const hadInertia = inertia !== null
     stopInertia()
+    if (hadInertia && !pan && !zoom) settleOverscroll()
     // A replaced page can take its terminal event off-DOM. Reconcile with
     // live contacts before adding the new ones, including recycled IDs.
     const started = Array.from(event.changedTouches)
@@ -981,6 +986,7 @@ export function createPdfPinchZoom(
       if (state.followed) scrollTo(state.startScroll.x, state.startScroll.y)
       return
     }
+    if (reboundFrame) stopRebound()
     if (!state.followed) {
       state.followed = true
       setActive(true)
@@ -1005,9 +1011,12 @@ export function createPdfPinchZoom(
       const limits = maxScroll()
       container.scrollLeft = clamp(state.startScroll.x, 0, limits.left)
       container.scrollTop = clamp(state.startScroll.y, 0, limits.top)
-      clearOverscroll()
+      settleOverscroll()
+      return
     }
-    endGestureIfIdle()
+    // 轻点取消惯性：残余回弹若已转入独立帧则让其收尾，否则开始收尾。
+    if (reboundFrame) endGestureIfIdle()
+    else settleOverscroll()
   }
 
   const onPointerCancel = (event: PointerEvent) => {
