@@ -100,7 +100,10 @@ type PanState = {
   id: number
   start: Point
   startScroll: Point
+  /** 已达到拖动阈值：抑制点击并按松手速度续滚。 */
   moved: boolean
+  /** 已跟随过一次触点位移。 */
+  followed: boolean
   samples: { x: number; y: number; at: number }[]
 }
 
@@ -139,6 +142,10 @@ const midpoint = (a: Point, b: Point): Point => ({
 const toPoint = (touch: Touch): Point => ({
   x: touch.clientX,
   y: touch.clientY
+})
+const toPointerPoint = (event: PointerEvent): Point => ({
+  x: event.clientX,
+  y: event.clientY
 })
 
 const wheelDeltaPixels = (event: WheelEvent, pageHeight: number) => {
@@ -611,12 +618,12 @@ export function createPdfPinchZoom(
     return true
   }
 
-  const beginPan = (touch: Touch, target: EventTarget | null) => {
+  const beginPan = (event: PointerEvent) => {
     const pdfViewer = viewer()
     if (!pdfViewer || !enabled() || !panEnabled()) return
     if (pdfViewer.currentScale <= baseline() * 1.001) return
     if (hasBlockingPdfInputClaim(readerRoot())) return
-    const element = target instanceof Element ? target : null
+    const element = event.target instanceof Element ? event.target : null
     if (
       element?.closest(
         'a, button, input, textarea, [contenteditable], .annotationLayer, [data-pdf-handle-hit-target]'
@@ -624,12 +631,14 @@ export function createPdfPinchZoom(
     )
       return
     stopInertia()
+    const point = toPointerPoint(event)
     pan = {
-      id: touch.identifier,
-      start: toPoint(touch),
+      id: event.pointerId,
+      start: point,
       startScroll: { x: container.scrollLeft, y: container.scrollTop },
       moved: false,
-      samples: [{ ...toPoint(touch), at: performance.now() }]
+      followed: false,
+      samples: [{ ...point, at: performance.now() }]
     }
   }
 
@@ -846,8 +855,6 @@ export function createPdfPinchZoom(
       beginTouchZoom(event, targets[0]!, targets[1]!)
       return
     }
-    const touch = targets[0]
-    if (touch && !pan && ownedIds.size === 1) beginPan(touch, event.target)
     endGestureIfIdle()
   }
 
@@ -871,23 +878,9 @@ export function createPdfPinchZoom(
       return
     }
     if (pan) {
-      const touch = touchById(containerTouches(event), pan.id)
-      if (!touch) return
-      // 自研平移接管后不能再让浏览器原生滚动叠加位移。
+      // 平移由 pointermove 驱动（避免 touchmove 起步被浏览器 slop 吞掉），
+      // touchmove 这里只负责阻止浏览器原生滚动叠加位移。
       prevent(event)
-      const point = toPoint(touch)
-      const now = performance.now()
-      pan.samples.push({ ...point, at: now })
-      pan.samples = pan.samples.filter(
-        (sample) => sample.at >= now - PDF_PINCH_FLING_WINDOW_MS
-      )
-      const dx = point.x - pan.start.x
-      const dy = point.y - pan.start.y
-      if (!pan.moved && Math.hypot(dx, dy) < PAN_THRESHOLD) return
-      pan.moved = true
-      setActive(true)
-      clickSuppressUntil = performance.now() + CLICK_SUPPRESS_MS
-      scrollTo(pan.startScroll.x - dx, pan.startScroll.y - dy)
     }
   }
 
@@ -904,15 +897,58 @@ export function createPdfPinchZoom(
       consumed = ownedIds.size > 0
       return
     }
-    if (pan) {
-      if (!touchById(containerTouches(event), pan.id)) {
-        const state = pan
-        pan = null
-        if (state.moved) startFling(state)
-        consumed = ownedIds.size > 0
-      }
-    }
     if (ownedIds.size === 0) consumed = false
+  }
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') return
+    if (zoom || consumed || pan || ownedIds.size > 0) return
+    beginPan(event)
+  }
+
+  const onPointerMove = (event: PointerEvent) => {
+    const state = pan
+    if (!state || event.pointerId !== state.id) return
+    const point = toPointerPoint(event)
+    const now = performance.now()
+    state.samples.push({ ...point, at: now })
+    state.samples = state.samples.filter(
+      (sample) => sample.at >= now - PDF_PINCH_FLING_WINDOW_MS
+    )
+    const dx = point.x - state.start.x
+    const dy = point.y - state.start.y
+    if (!dx && !dy) return
+    if (!state.followed) {
+      state.followed = true
+      setActive(true)
+    }
+    scrollTo(state.startScroll.x - dx, state.startScroll.y - dy)
+    if (!state.moved && Math.hypot(dx, dy) >= PAN_THRESHOLD) {
+      state.moved = true
+    }
+    if (state.moved) clickSuppressUntil = now + CLICK_SUPPRESS_MS
+  }
+
+  const onPointerEnd = (event: PointerEvent) => {
+    const state = pan
+    if (!state || event.pointerId !== state.id) return
+    pan = null
+    if (state.moved) {
+      startFling(state)
+      return
+    }
+    // 未达拖动阈值：按点击处理，恢复起步时的滚动位置。
+    if (state.followed) {
+      const limits = maxScroll()
+      container.scrollLeft = clamp(state.startScroll.x, 0, limits.left)
+      container.scrollTop = clamp(state.startScroll.y, 0, limits.top)
+      clearOverscroll()
+    }
+    endGestureIfIdle()
+  }
+
+  const onPointerCancel = (event: PointerEvent) => {
+    if (pan && event.pointerId === pan.id) cancelPan(true)
   }
 
   const onTouchCancel = (event: TouchEvent) => {
@@ -940,6 +976,10 @@ export function createPdfPinchZoom(
   container.addEventListener('touchmove', onTouchMove, { passive: false })
   container.addEventListener('touchend', onTouchEnd)
   container.addEventListener('touchcancel', onTouchCancel)
+  container.addEventListener('pointerdown', onPointerDown)
+  container.addEventListener('pointermove', onPointerMove)
+  container.addEventListener('pointerup', onPointerEnd)
+  container.addEventListener('pointercancel', onPointerCancel)
   container.addEventListener('wheel', onWheel, { passive: false })
   container.addEventListener('gesturestart', onGestureStart, { passive: false })
   container.addEventListener('gesturechange', onGestureChange, {
@@ -986,6 +1026,10 @@ export function createPdfPinchZoom(
       container.removeEventListener('touchmove', onTouchMove)
       container.removeEventListener('touchend', onTouchEnd)
       container.removeEventListener('touchcancel', onTouchCancel)
+      container.removeEventListener('pointerdown', onPointerDown)
+      container.removeEventListener('pointermove', onPointerMove)
+      container.removeEventListener('pointerup', onPointerEnd)
+      container.removeEventListener('pointercancel', onPointerCancel)
       container.removeEventListener('wheel', onWheel)
       container.removeEventListener('gesturestart', onGestureStart)
       container.removeEventListener('gesturechange', onGestureChange)
